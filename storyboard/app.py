@@ -54,6 +54,8 @@ for _ext, _type in ((".js", "text/javascript"), (".mjs", "text/javascript"), (".
 import models  # the Models section (models.py and models.html): kits, downloads, which file each job uses
 import music  # the Music section (music.py and the music/ folder)
 import voices  # the narrator: a movie's lines spoken on this computer (voices.py)
+import captions  # words on the finished movie: captions and titles (captions.py)
+import scenes  # carrying a scene on from one shot into the next (scenes.py)
 
 PORT = int(os.environ.get("STORYBOARD_PORT", "8777"))
 HERE = Path(__file__).resolve().parent
@@ -2091,6 +2093,7 @@ def run_job(job):
         mdir.mkdir(parents=True, exist_ok=True)
         ref_files = [mdir / c["ref"] for c in refs]
         src_image = None
+        steady = s.get("steady", True) is not False
         if job["kind"] == "video":
             job["seconds"], job["start_from"] = int(s.get("seconds", 3)), s.get("start_from", "picture")
             job["fast"] = is_fast(p)
@@ -2142,6 +2145,14 @@ def run_job(job):
                 produced = made[0].with_name(f"{job['id']}_joined.mp4")
                 leftovers.append(produced)
                 join_parts(made, produced)
+            if src_image and src_image[0] == "frame":  # a scene carried on from the shot before (scenes.py)
+                fixed = produced.with_name(f"{job['id']}_continued.mp4")
+                leftovers.append(fixed)
+                try:
+                    log(f"{job['id']}: continued clip: {scenes.carry_on(produced, fixed, FPS, steady)}")
+                except ValueError as e:
+                    raise JobFailed(str(e))
+                produced = fixed
         with LOCK:
             p = P.get(job["project"])
             _, s = find_shot(p, job["shot"]) if p else (-1, None)
@@ -2327,6 +2338,8 @@ def state_view():
             "songs": models.kit_ready("songs"), "sounds": models.kit_ready("effects"),
             # the narrator: is a voice here and which ones, and how many of each project's lines are read and up to date
             "narrator": voices.state(),
+            # words on the movie: can they be drawn here, and the looks, sizes and places to choose from
+            "captions": captions.state(),
             "narration": {p["id"]: {"lines": sum(1 for s in p["shots"] if (s.get("caption") or "").strip()),
                                     "read": sum(1 for s in p["shots"] if (s.get("caption") or "").strip() and s.get("voice")
                                                 and s.get("voice_print") == voice_print(p, s))}
@@ -2396,6 +2409,9 @@ def export_movie(pid):
         narrator = dict(p.get("narrator") or {})
         said = [mdir / s["voice"] if narrator.get("on") and s.get("voice") and (s.get("caption") or "").strip()
                 and (mdir / s["voice"]).exists() else None for s in used]
+        caps, shape = captions.settings(p), p.get("shape", "wide")
+        lines = [{"caption": s.get("caption") or "", "title": s.get("title") or "",
+                  "voice": (float(s.get("voice_seconds") or 0) or None) if v else None} for s, v in zip(used, said)]
     if not clips:
         raise ValueError("There are no finished videos to join yet.")
     out_dir = PROJECTS / pid / "exports"
@@ -2406,12 +2422,33 @@ def export_movie(pid):
     listing = out_dir / "_join.txt"
     # (forward slashes in the names: ffmpeg takes those on every system, and a backslash means something in this list)
     listing.write_text("".join("file '" + c.as_posix().replace("'", "'\\''") + "'\n" for c in clips))
-    r = subprocess.run([FFMPEG, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing), "-an", "-c:v", "libx264",
-                        "-pix_fmt", "yuv420p", "-r", str(FPS), "-crf", "17", "-movflags", "+faststart", str(picture)],
-                       capture_output=True, text=True)
+    # Words on the picture: the narration lines as captions (when the project's Captions switch is on) and the
+    # titles of the shots. They are drawn as see-through pictures (captions.py) and laid over the movie in the
+    # same pass that joins it, so the picture is still encoded only once.
+    words, work = [], out_dir / ("_words_" + out.stem)
+    if (caps["on"] and any(x["caption"].strip() for x in lines)) or any(x["title"].strip() for x in lines):
+        try:
+            at = 0.0
+            for x, clip in zip(lines, clips):
+                x["begin"], x["seconds"] = at, media_seconds(clip)
+                at += x["seconds"]
+            size = scenes.video_size(clips[0]) or SHAPES[shape if shape in SHAPES else "wide"]["video"]
+            words = captions.render(captions.events(lines, caps, size, at), caps, size, work)
+        except Exception as e:  # the movie is still joined, without its words
+            log(f"captions: they could not be drawn ({e})")
+            words = []
+    extra, chain, label = captions.overlay(words, 1, FPS) if words else ([], "", "")
+    r = subprocess.run([FFMPEG, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing)] + extra
+                       + (["-filter_complex", chain, "-map", label] if words else [])
+                       + ["-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", str(FPS), "-crf", "17", "-movflags", "+faststart",
+                          str(picture)], capture_output=True, text=True)
     listing.unlink(missing_ok=True)
+    shutil.rmtree(work, ignore_errors=True)
     if r.returncode != 0 or not picture.exists():
         raise ValueError("Joining the videos failed: " + r.stderr[-300:])
+    spoken_words = [e for e in words if e["kind"] == "caption"]
+    if spoken_words:  # the captions once more as a file, for sites that take them separately
+        out.with_suffix(".srt").write_text(captions.srt(spoken_words), encoding="utf-8")
     spoken = None
     if audio or any(sfx) or any(said):
         length = media_seconds(picture)
@@ -2595,6 +2632,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(None, raw=body)
         if path == "/api/voice/sample":  # one sentence in a voice, to listen to before choosing it
             return self.voice_sample(parse_qs(urlparse(self.path).query).get("voice", [""])[0])
+        m = re.match(r"^/api/project/([A-Za-z0-9]+)/shot/([A-Za-z0-9]+)/(words|start)\.jpg$", path)
+        if m and m.group(1) in P:
+            return self.shot_picture(*m.groups())
         m = re.match(r"^/(media|movie)/([A-Za-z0-9]+)/([A-Za-z0-9_.\-]+)$", path)
         if m and m.group(2) in P:
             folder = media_dir(m.group(2)) if m.group(1) == "media" else PROJECTS / m.group(2) / "exports"
@@ -2613,6 +2653,41 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 return self.fail(str(e), 500)
         return self.send_file(f)
+
+    def shot_picture(self, pid, sid, what):
+        """start.jpg: the frame a shot starts from when it carries on from the shot before it.
+        words.jpg: the shot's picture with its caption and its title on it, as they will look in the movie."""
+        with LOCK:
+            p = P.get(pid)
+            i, s = find_shot(p, sid) if p else (-1, None)
+            if s is None:
+                return self.fail("Not found", 404)
+            mdir = media_dir(pid)
+            prev = p["shots"][i - 1] if i > 0 else None
+            before = mdir / prev["video"] if prev and prev.get("video") and s.get("start_from") == "previous" else None
+            own = mdir / s["image"] if s.get("image") else None
+            caps, shape = captions.settings(p), p.get("shape", "wide")
+            caption, title = s.get("caption") or "", s.get("title") or ""
+        start = None
+        if before is not None and before.exists():
+            start = before.with_name(before.stem + "_last.jpg")  # kept: the same frame next time
+            if not start.exists():
+                try:
+                    last_frame(before, start)
+                except JobFailed:
+                    start = None
+        if what == "start":
+            return self.send_file(start) if start else self.fail("Not found", 404)
+        try:
+            data = captions.preview(start or own, caption, title, caps, SHAPES[shape if shape in SHAPES else "wide"]["video"])
+        except Exception as e:
+            return self.fail("The words could not be drawn: " + str(e)[:200], 500)
+        self.send_response(200)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
 
     def read_body(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -2778,7 +2853,19 @@ class Handler(BaseHTTPRequestHandler):
                             nar["voice"] = clean(b["narrator"]["voice"], 60)
                         if b["narrator"].get("music") in VOICE_DIPS:
                             nar["music"] = b["narrator"]["music"]
+                    if isinstance(b.get("captions"), dict):  # the narration lines shown on the movie
+                        was = captions.settings(p)
+                        p["captions"] = captions.settings({"captions": {**was, **b["captions"]}})
+                        if p["captions"] != was and p.get("movie") and (was["on"] or p["captions"]["on"]):
+                            requeue_movie(pid)  # the finished movie is put together again, with or without them
+                            save_state()
                     save_project(p)
+                    return {"ok": True}
+                if rest == ["captions", "make"]:  # put the movie together again now, with its words on it
+                    if not any(s.get("video") for s in p["shots"]):
+                        raise ValueError("There are no finished videos to join yet.")
+                    requeue_movie(pid)
+                    save_state()
                     return {"ok": True}
                 if len(rest) == 3 and rest[0] == "cast":  # a character's reference picture
                     c = find_cast(p, rest[1])
@@ -2916,6 +3003,10 @@ class Handler(BaseHTTPRequestHandler):
                             s["motion"] = str(b["motion"])[:1000]
                         if "sound" in b:
                             s["sound"] = str(b["sound"])[:240]
+                        if "title" in b:  # big words over this shot in the finished movie
+                            s["title"] = str(b["title"])[:300]
+                        if "steady" in b:  # a continued scene keeps the light it starts with
+                            s["steady"] = bool(b["steady"])
                         if "who" in b:
                             raw = b["who"] if isinstance(b["who"], list) else str(b["who"]).split(",")
                             s["who"] = [w for w in (clean(x, 40) for x in raw[:20]) if w]
@@ -2925,6 +3016,15 @@ class Handler(BaseHTTPRequestHandler):
                             s["start_from"] = b["start_from"]
                         save_project(p)
                         return {"ok": True}
+                    if act == "continue":  # a new shot right after this one that carries the scene on from its last frame
+                        if p.get("writing"):
+                            raise ValueError("The script is still being written. Try again when it is done.")
+                        new = new_shot(p)
+                        new.update(text=s.get("text") or "", who=list(s.get("who") or []), start_from="previous",
+                                   seconds=min(int(s.get("seconds", MAX_PART)), MAX_PART), steady=True)
+                        p["shots"].insert(i + 1, new)
+                        save_project(p)
+                        return {"id": new["id"]}
                     if act == "delete":
                         for j in S["jobs"]:
                             if j["project"] == pid and j["shot"] == s["id"] and j["status"] in ("waiting", "running"):

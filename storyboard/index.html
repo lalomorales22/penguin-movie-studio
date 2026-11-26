@@ -146,9 +146,11 @@
   .frame { position: relative; aspect-ratio: var(--ar, 16/9); background: #f6f1dc; border-radius: 10px; overflow: hidden; display: grid; place-items: center; color: #b0a577; font: 14px var(--hand); text-align: center; }
   .frame img, .frame video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
   .frame img { cursor: zoom-in; }
+  .frame .tag { position: absolute; left: 8px; top: 8px; background: rgba(31,41,55,.82); color: #fff; font: 12px var(--round); padding: 3px 8px; border-radius: 6px; pointer-events: none; }
   .frame .busy { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(31,41,55,.82); color: #fff; font: 12.5px var(--round); padding: 5px 8px 7px; text-align: left; }
   .frame .busy .progress { background: rgba(255,255,255,.25); margin-top: 4px; height: 6px; }
   .under { display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap; min-height: 28px; }
+  .under[hidden] { display: none; }
   .under .ver { font-size: 12.5px; color: var(--dim); display: inline-flex; align-items: center; gap: 2px; margin-left: auto; font-variant-numeric: tabular-nums; }
   .under .ver button { padding: 1px 7px; }
   .under .est { font-size: 12.5px; color: var(--dim); }
@@ -595,6 +597,18 @@ function buildProject(p, unit) {
           if (r) toast(ST.settings.mode === 'paused' ? 'Lined up, but the queue is paused. Choose Go now or Night mode at the top.' : 'On it. The lines are read aloud, then the movie is put together again with them.');
         } }, 'Read the lines aloud now')),
       h('div', { class: 'dim', id: 'nhint', style: 'font-size:12.5px;margin-top:5px' }),
+      ST.captions && h('div', { class: 'mrow', style: 'margin-top:12px' },
+        h('label', { class: 'chk', style: 'margin:0' },
+          h('input', { type: 'checkbox', id: 'con', checked: !!(p.captions || {}).on, onchange: e => act(`/api/project/${p.id}`, { captions: { on: e.target.checked } }) }),
+          'Show the narration lines on the movie as captions'),
+        [['style', 'How the captions look', 'clean'], ['size', 'How big they are', 'medium'], ['place', 'Where they sit', 'bottom']].map(([k, tip, first]) =>
+          h('select', { id: 'c' + k, title: tip, onchange: e => act(`/api/project/${p.id}`, { captions: { [k]: e.target.value } }) },
+            ST.captions[k + 's'].map(([v, l]) => h('option', { value: v, selected: v === ((p.captions || {})[k] || first) }, l)))),
+        h('button', { class: 'small', id: 'cmake', onclick: async () => {
+          const r = await act(`/api/project/${p.id}/captions/make`);
+          if (r) toast(ST.settings.mode === 'paused' ? 'Lined up, but the queue is paused. Choose Go now or Night mode at the top.' : 'On it. The movie is put together again with the words on it.');
+        } }, 'Put the words on the movie now')),
+      ST.captions && h('div', { class: 'dim', id: 'chint', style: 'font-size:12.5px;margin-top:5px' }),
       h('input', { type: 'file', id: 'musicfile', accept: 'audio/*,.mp3,.m4a,.wav,.aac,.flac,.ogg', style: 'display:none', onchange: e => uploadMusic(p.id, e.target) })));
   const shots = p.shots.map((s, i) => buildShot(p, s, i, unit));
   $('#main').replaceChildren(h('div', { id: 'proj' },
@@ -725,6 +739,24 @@ function patchMusic(p) {
     : nc.read >= nc.lines ? `All ${plural(nc.lines, 'narration line')} are read aloud` + (na.on ? ' and laid over the movie, with the music turned down under the voice.' : '. Tick the box to hear them in the movie.')
     : nc.read ? `${nc.read} of ${nc.lines} narration lines are read aloud and up to date.`
     : `${plural(nc.lines, 'narration line')} to read. The voice is made on this computer; nothing is sent online.`;
+  // Captions: the narration lines shown on the movie, and the titles single shots carry.
+  if (ST.captions && $('#con')) {
+    const ca = p.captions || {}, C = ST.captions, con = $('#con');
+    if (document.activeElement !== con) con.checked = !!ca.on;
+    con.disabled = !C.ready;
+    for (const [k, first] of [['style', 'clean'], ['size', 'medium'], ['place', 'bottom']]) { const el = $('#c' + k); setIfIdle(el, ca[k] || first); el.disabled = !C.ready; }
+    const ncap = p.shots.filter(s => (s.caption || '').trim()).length, ntit = p.shots.filter(s => (s.title || '').trim()).length;
+    const joining = ST.jobs.some(j => j.project === p.id && j.kind === 'movie' && (j.status === 'waiting' || j.status === 'running'));
+    $('#cmake').disabled = !C.ready || joining || !p.shots.some(s => s.video) || !((ca.on && ncap) || ntit);
+    const chint = $('#chint');
+    chint.className = C.ready ? 'dim' : 'bad';
+    chint.textContent = !C.ready ? C.why
+      : joining && ((ca.on && ncap) || ntit) ? 'The movie is being put together with the words on it.'
+      : ca.on && ncap ? `${plural(ncap, 'narration line')} ${ncap === 1 ? 'is' : 'are'} shown on the movie` + (ntit ? ` and ${plural(ntit, 'title')}` : '') + ' when it is put together. A .srt file with the same lines is saved next to the movie.'
+      : ntit ? `${plural(ntit, 'title')} ${ntit === 1 ? 'is' : 'are'} shown on the movie when it is put together. Tick the box to show the narration lines too.`
+      : ncap ? 'Tick the box and each narration line is shown on the movie while its shot plays. Any shot can also carry a title: big words over the picture.'
+      : 'Write a narration line for a shot, tick the box, and the line is shown on the movie while that shot plays. Any shot can also carry a title: big words over the picture.';
+  }
 }
 let voiceAudio = null;
 function listenVoice() {
@@ -751,6 +783,8 @@ function buildShot(p, s, i, unit) {
       h('span', { class: 'ver', 'data-ver': kind },
         h('button', { class: 'small ghost', title: 'Earlier version', onclick: () => act(base + '/pick', { kind, dir: -1 }) }, '‹'), h('span'),
         h('button', { class: 'small ghost', title: 'Later version', onclick: () => act(base + '/pick', { kind, dir: 1 }) }, '›'))),
+    kind === 'video' && ST.captions && h('div', { class: 'under', 'data-cont': '1', hidden: true },
+      h('button', { class: 'small', title: `Adds a ${u} right after this one that starts on this video's last frame, so the scene carries on`, onclick: () => continueShot(p, s, u) }, 'Continue this scene →')),
     h('div', { class: 'note', 'data-note': kind }));
   return h('div', { class: 'shot', 'data-shot': s.id },
     h('div', { class: 'num' }, h('b', {}, i + 1),
@@ -771,23 +805,52 @@ function buildShot(p, s, i, unit) {
           h('input', { type: 'text', style: 'flex:1;min-width:220px', maxlength: 240, 'data-t': 'sound', placeholder: 'slow footsteps on wet cobblestones, light rain, a car far away', value: s.sound || '', oninput: e => saveLater(s.id + 's', base, { sound: e.target.value }) }),
           h('button', { class: 'small', 'data-smake': '1', title: 'Make the sounds of this one (again)', onclick: () => act(base + '/make', { what: 'sound' }) }, 'Make'),
           h('audio', { 'data-sfx': '1', controls: true, preload: 'none', style: 'height:30px;max-width:230px', hidden: true }))),
-      h('label', { class: 'lbl' }, 'Narration (optional: the narrator reads it aloud, the storybook prints it)'),
+      h('label', { class: 'lbl' }, ST.captions ? 'Narration (optional: the narrator reads it aloud, the storybook prints it, and Captions shows it on the movie)' : 'Narration (optional: the narrator reads it aloud, the storybook prints it)'),
       h('textarea', { rows: 2, maxlength: 4000, 'data-t': 'caption', placeholder: 'Pip had always wondered what the sky felt like.', oninput: e => saveLater(s.id + 'c', base, { caption: e.target.value }) }, s.caption || ''),
       h('div', { 'data-vrow': '1', hidden: true },
         h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px' },
           h('button', { class: 'small', 'data-vmake': '1', title: 'Read this line aloud (again)', onclick: () => act(base + '/make', { what: 'voice' }) }, 'Read aloud'),
           h('audio', { 'data-voice': '1', controls: true, preload: 'none', style: 'height:30px;max-width:230px', hidden: true }),
           h('span', { class: 'dim', 'data-vnote': '1', style: 'font-size:12.5px' }))),
+      ST.captions && h('label', { class: 'lbl' }, 'Title on the picture (optional: big words over this ' + u + ', like CHAPTER ONE; words after a | are set smaller)'),
+      ST.captions && h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' },
+        h('input', { type: 'text', style: 'flex:1;min-width:220px', maxlength: 300, 'data-t': 'title', placeholder: 'CHAPTER ONE | The night before', value: s.title || '', oninput: e => saveLater(s.id + 'h', base, { title: e.target.value }) }),
+        h('button', { class: 'small ghost', title: 'See how the narration line and the title of this ' + u + ' will look on its picture', onclick: e => seeWords(base, e.target.closest('.shot')) }, 'See the words on the picture')),
       h('div', { class: 'opts' },
         h('div', {}, h('label', { class: 'lbl' }, 'Video length'),
           h('select', { 'data-t': 'seconds', onchange: e => act(base, { seconds: +e.target.value }) }, ST.seconds_choices.map(n => h('option', { value: n }, plural(n, 'second') + (n > 5 ? ` (made in ${Math.ceil(n / 5)} parts)` : ''))))),
         h('div', {}, h('label', { class: 'lbl' }, 'The video starts from'),
-          h('select', { 'data-t': 'start_from', onchange: e => act(base, { start_from: e.target.value }) }, Object.entries(startLabels(u)).map(([k, v]) => h('option', { value: k }, v)))))));
+          h('select', { 'data-t': 'start_from', onchange: e => act(base, { start_from: e.target.value }) }, Object.entries(startLabels(u)).map(([k, v]) => h('option', { value: k }, v)))),
+        ST.captions && h('div', { 'data-steady': '1', hidden: true }, h('label', { class: 'lbl' }, 'The light'),
+          h('label', { class: 'chk', style: 'margin:6px 0 0', title: 'The video model lets a picture grow brighter and paler over a clip. Ticked, this clip is brought back to the light it starts with, so a scene that carries on over several shots does not wash out. Untick it when the light is meant to change.' },
+            h('input', { type: 'checkbox', 'data-t': 'steady', onchange: e => act(base, { steady: e.target.checked }) }), 'Keep it as it is at the start')))));
+}
+async function continueShot(p, s, u) {
+  const r = await act(`/api/project/${p.id}/shot/${s.id}/continue`);
+  if (!r || !r.id) return;
+  toast(`Added the next ${u}. It starts where this one ends: say what happens next, then make its video.`);
+  setTimeout(() => {
+    const card = document.querySelector(`[data-shot="${r.id}"]`); if (!card) return;
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const m = card.querySelector('[data-t="motion"]'); if (m) m.focus({ preventScroll: true });
+  }, 250);
+}
+async function seeWords(base, card) {
+  // what is in the boxes right now, saved first so the picture shows it
+  const body = {}; for (const k of ['caption', 'title']) { const el = card.querySelector(`[data-t="${k}"]`); if (el) body[k] = el.value; }
+  await api(base, body).catch(() => {});
+  $('#big img').src = `${base}/words.jpg?t=${Date.now()}`; $('#big').showModal();
 }
 
 function patchShot(p, s, i, est, fast) {
   const card = document.querySelector(`[data-shot="${s.id}"]`); if (!card) return;
-  for (const k of ['text', 'motion', 'caption', 'sound']) setIfIdle(card.querySelector(`[data-t="${k}"]`), s[k] || '');
+  for (const k of ['text', 'motion', 'caption', 'sound', 'title']) setIfIdle(card.querySelector(`[data-t="${k}"]`), s[k] || '');
+  // A shot that carries the scene on from the one before: no picture of its own, it starts on that video's last frame.
+  const cont = s.start_from === 'previous' && i > 0, before = cont ? p.shots[i - 1] : null;
+  card.querySelector('[data-t="motion"]').placeholder = cont ? 'What happens next? For example: he turns and walks to the door; the camera follows him' : 'Pip tilts his head as the seagulls circle; the camera slowly pushes in';
+  const steady = card.querySelector('[data-steady]');
+  if (steady) { steady.hidden = !cont; const box = steady.querySelector('input'); if (document.activeElement !== box) box.checked = s.steady !== false; }
+  const more = card.querySelector('[data-cont]'); if (more) more.hidden = !s.video;
   // What is heard: shown once the sounds can be made here, or have been.
   const srow = card.querySelector('[data-srow]'), player = card.querySelector('[data-sfx]');
   srow.hidden = !(ST.sounds || s.sfx);
@@ -809,13 +872,17 @@ function patchShot(p, s, i, est, fast) {
   sf.options[1].disabled = i === 0;
   for (const kind of ['image', 'video']) {
     const file = s[kind], frame = card.querySelector(`[data-f="${kind}"]`);
-    if (frame.dataset.file !== (file || '')) {
-      frame.dataset.file = file || '';
-      const url = file ? `/media/${p.id}/${file}` : null;
-      frame.replaceChildren(file ? (kind === 'image'
+    const from = kind === 'image' && cont && ST.captions ? 'from:' + (before.video || '') : '';   // where a continued scene starts
+    if (frame.dataset.file !== (from || file || '')) {
+      frame.dataset.file = from || file || '';
+      const url = from ? `/api/project/${p.id}/shot/${s.id}/start.jpg?v=${encodeURIComponent(before.video || '')}` : file ? `/media/${p.id}/${file}` : null;
+      frame.replaceChildren(...(from ? (before.video
+        ? [h('img', { src: url, alt: '', loading: 'lazy', onclick: () => { $('#big img').src = url; $('#big').showModal(); } }), h('div', { class: 'tag' }, `Starts where ${i} ends`)]
+        : [`Starts where ${i} ends (that video is not made yet)`])
+        : [file ? (kind === 'image'
         ? h('img', { src: url, alt: '', loading: 'lazy', onclick: () => { $('#big img').src = url; $('#big').showModal(); } })
         : h('video', { src: url, controls: true, loop: true, muted: true, playsinline: true, preload: 'metadata' }))
-        : (kind === 'image' ? 'No picture yet' : 'No video yet'));
+        : (kind === 'image' ? 'No picture yet' : 'No video yet')]));
     }
     const mine = ST.jobs.filter(j => j.project === p.id && j.shot === s.id && j.kind === kind);
     const run = mine.find(j => j.status === 'running'), wait = mine.find(j => j.status === 'waiting'), last = mine[mine.length - 1];

@@ -9,10 +9,12 @@ on a Mac. Run it with the engine's own Python from the app's folder:
 
 What it tries: the app starts and answers; the three pages and their script files are served as what they are;
 LilyPond engraves a score and writes down its dynamics; a hidden browser turns that score into an audio file;
-ffmpeg joins two test clips into a movie through the app's own queue; a picture of your own becomes a character
-picture; the Models page reads this computer's drives; a second copy of the app steps aside; the keep-awake
-helper runs. With --engine the app also starts the picture and video engine (on the processor, which is enough to
-see that it starts) and the engine is asked for the app's own add-on.
+ffmpeg joins two test clips into a movie through the app's own queue; a caption and a title are drawn onto
+that movie and a .srt file is written beside it; a scene is carried on from a clip's last frame (the new shot,
+the frame it starts from, and the finishing of a continued clip: first frame dropped, light kept steady); a
+picture of your own becomes a character picture; the Models page reads this computer's drives; a second copy of
+the app steps aside; the keep-awake helper runs. With --engine the app also starts the picture and video engine
+(on the processor, which is enough to see that it starts) and the engine is asked for the app's own add-on.
 
 More options are there for GitHub's machines, which are thrown away after each run:
   --claude     Claude Code has to be found (the workflow installs it first)
@@ -304,6 +306,79 @@ def main():
                     raise RuntimeError("the job failed: " + str(failed[-1].get("error")))
                 time.sleep(1)
             raise RuntimeError("no movie within 3 minutes")
+
+        @check("a caption and a title are drawn onto the movie, and a .srt file is written beside it")
+        def _():
+            st = web.get("/api/state")
+            if not st["captions"]["ready"]:
+                return "not tried: " + st["captions"]["why"]
+            exports = data / "projects" / pid / "exports"
+            before = web.project(pid).get("movie")
+            first = web.project(pid)["shots"][0]["id"]
+            web.post(f"/api/project/{pid}/shot/{first}", {"caption": "Café “quotes”, and a line.", "title": "CHAPTER ONE | A test"})
+            web.post(f"/api/project/{pid}", {"captions": {"on": True, "style": "box", "size": "large", "place": "bottom"}})
+            deadline = time.time() + 120
+            while True:  # switching the captions on puts the finished movie together again
+                p = web.project(pid)
+                jobs = [j for j in web.get("/api/state")["jobs"] if j.get("project") == pid]
+                failed = [j for j in jobs if j.get("status") == "failed"]
+                if failed:
+                    raise RuntimeError("the job failed: " + str(failed[-1].get("error")))
+                if p.get("movie") != before and not any(j.get("status") in ("waiting", "running") for j in jobs):
+                    break
+                if time.time() > deadline:
+                    raise RuntimeError("no movie with captions within 2 minutes")
+                time.sleep(1)
+            assert p["captions"] == {"on": True, "style": "box", "size": "large", "place": "bottom"}, p["captions"]
+            srt = (exports / p["movie"]).with_suffix(".srt")
+            assert srt.exists(), "no .srt file beside the movie"
+            text = srt.read_text(encoding="utf-8")
+            assert "Café" in text and "-->" in text and "CHAPTER" not in text, "the .srt file is not as expected: " + text[:200]
+
+            def frame(movie):  # one frame, half a second in, as plain grey bytes
+                r = subprocess.run([shutil.which("ffmpeg"), "-v", "error", "-ss", "0.5", "-i", str(movie), "-frames:v", "1",
+                                    "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True)
+                return r.stdout
+            a, b = frame(exports / before), frame(exports / p["movie"])
+            assert len(a) == len(b) == 832 * 480, f"frames of {len(a)} and {len(b)} bytes"
+            changed = sum(1 for x, y in zip(a, b) if abs(x - y) > 40)
+            assert changed > 3000, f"the words are not in the picture: only {changed} points of the frame differ"
+            body, kind = web.get(f"/api/project/{pid}/shot/{first}/words.jpg", raw=True)
+            assert kind == "image/jpeg" and body[:2] == b"\xff\xd8", "the preview of a shot's words is not a JPEG"
+            web.post(f"/api/project/{pid}/shot/{first}", {"caption": "", "title": ""})
+            web.post(f"/api/project/{pid}", {"captions": {"on": False}})
+            return f"{changed} points of the frame carry words, {len(text.splitlines())} lines in the .srt, preview {len(body) // 1000} kB"
+
+        @check("a scene is carried on from a clip's last frame")
+        def _():
+            import scenes
+            last = web.project(pid)["shots"][-1]
+            new = web.post(f"/api/project/{pid}/shot/{last['id']}/continue")["id"]
+            s = web.project(pid)["shots"][-1]
+            assert s["id"] == new and s["start_from"] == "previous" and s.get("steady") is True and s["text"] == last["text"], s
+            body, kind = web.get(f"/api/project/{pid}/shot/{new}/start.jpg", raw=True)
+            assert kind == "image/jpeg" and body[:2] == b"\xff\xd8", "the frame the new shot starts from is not a JPEG"
+            web.post(f"/api/project/{pid}/shot/{new}/delete")
+            assert len(web.project(pid)["shots"]) == 2, "the new shot could not be removed again"
+            # No clip can be filmed here, so the step that follows the filming is tried by itself, on a clip that
+            # grows brighter the way the video model's clips do.
+            src, dst = data / "drifting.mp4", data / "carried.mp4"
+            ffmpeg("-f", "lavfi", "-i", "testsrc2=size=832x480:rate=24", "-t", "2", "-vf", "eq=brightness='0.12*t':eval=frame",
+                   "-pix_fmt", "yuv420p", "-c:v", "libx264", str(src))
+            note = scenes.carry_on(src, dst, 24, True)
+
+            def light(movie):  # how many frames, and how bright the first and the last one are
+                r = subprocess.run([shutil.which("ffmpeg"), "-v", "error", "-i", str(movie), "-f", "rawvideo", "-pix_fmt", "gray",
+                                    "-s", "104x60", "-"], capture_output=True).stdout
+                n = len(r) // 6240
+                return n, sum(r[:6240]) / 6240, sum(r[(n - 1) * 6240:n * 6240]) / 6240
+            (n0, a0, z0), (n1, a1, z1) = light(src), light(dst)
+            assert n1 == n0 - 1, f"{n0} frames became {n1}: the doubled first frame was not dropped"
+            assert z0 - a0 > 8, f"the test clip did not grow brighter ({a0:.0f} to {z0:.0f})"
+            if "steadied" in note:  # no numpy here: the frame is dropped, the light stays as filmed
+                return f"{n0} frames became {n1}; {note}"
+            assert abs(z1 - a1) < 3, f"the light was not kept: {a1:.0f} at the start, {z1:.0f} at the end ({note})"
+            return f"{n0} frames became {n1}; brightness {a0:.0f} to {z0:.0f} before, {a1:.0f} to {z1:.0f} after"
 
         if VOICE:
             @check("the narrator reads two lines aloud and they are laid over the movie")

@@ -19,6 +19,13 @@ gets a picture of their own and every shot they are in is drawn from it, so they
 shot. Everything you ask for lines up in one queue. Night mode holds the queue until a time you choose and
 then works through it while you sleep, keeping the Mac awake.
 
+Two things for scenes and for words. **Continue this scene**: under every finished video is a button that adds a
+shot right after it, starting on that video's last frame. Say what happens next and the scene carries on past
+five seconds, as many times as it needs. **Captions**: tick one box and every narration line is shown on the
+movie while its shot plays, in one of three looks and three sizes, at the bottom or the top. Any shot can also
+carry a title, big words over the picture such as CHAPTER ONE. A button on each shot shows its words on its
+picture before anything is made, and a .srt file with the captions is saved next to the movie.
+
 ![Two character pictures and two shots drawn from them](docs/character-pictures.png)
 
 **Music.** A music studio (it began as an app of its own, LilyKeys): a playable piano, a score editor that
@@ -180,6 +187,8 @@ run code, so do not expose it to a network.
 | `storyboard/music.py`, `storyboard/music/` | The Music section: engraving, composing, the gallery, audio files, and the studio pages. |
 | `storyboard/percussion.py` | The recorded drums: fetches the recordings and cuts them into the sounds the studio plays. |
 | `storyboard/voices.py` | The narrator: asks the voice model for a spoken line, evens out its loudness, and lays the lines on one track. |
+| `storyboard/captions.py` | Words on the movie: draws captions and titles, times them to the shots and the narrator, and writes the .srt file. |
+| `storyboard/scenes.py` | Carrying a scene on from one shot into the next: drops the doubled frame at the join and keeps the light steady. |
 | `storyboard/models.py`, `storyboard/models.html` | The Models section: kits, the downloader, and which file each job uses. |
 | `storyboard/comfy_nodes/` | Two small ComfyUI nodes the app installs: one for GGUF prompt readers, one that turns generated audio into sound. |
 | `setup.command`, `Start Storyboard.command` | The installer and the launcher. |
@@ -195,6 +204,12 @@ to `pip install` for the app itself.
 
 - The video model makes at most 5 seconds in one go. Longer shots are made in 5-second parts, each starting on
   the last frame of the one before, and joined.
+- A scene carried on with Continue this scene keeps the light it starts with: the fast video model lets a clip
+  grow a little brighter and paler toward its end, and without that each further shot would add to it. A
+  box on the new shot switches this off for a scene whose light is meant to change. The join is clean, but
+  the movement starts afresh in each shot, and over several shots in a row a face can slowly change.
+- Captions and titles are drawn onto the movie when it is put together, so changing them does not film
+  anything again. They need the Pillow package, which comes with the engine's Python.
 - Character pictures keep distinctive characters very close from shot to shot. The video model can still let
   a character drift during a clip.
 - The Fast video kit finishes with one step on your own Mac (about 10 GB is written) the first time.
