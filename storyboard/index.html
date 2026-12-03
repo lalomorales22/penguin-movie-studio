@@ -812,6 +812,8 @@ function buildShot(p, s, i, unit) {
           h('select', { 'data-t': 'speaker', title: 'Whose voice says this line: the narrator, or a character in their own voice', onchange: e => act(base, { speaker: e.target.value }) },
             h('option', { value: '' }, 'Spoken by the narrator'),
             ((ST.narrator || {}).voices || []).filter(v => v !== 'default').map(v => h('option', { value: v, selected: v === (s.speaker || '') }, 'Spoken by ' + v))),
+          h('label', { class: 'chk', 'data-lips': '1', hidden: true, style: 'margin:0', title: 'With LTX 2.5 as the video model, this clip is filmed to the line: the mouth of the character who says it moves with the words. If several characters are in the shot, the first one in its Who box speaks. The line is read aloud first if it has not been.' },
+            h('input', { type: 'checkbox', 'data-t': 'lips', onchange: e => act(base, { lips: e.target.checked }) }), h('span', {}, 'Lips move with the line')),
           h('button', { class: 'small', 'data-vmake': '1', title: 'Read this line aloud (again)', onclick: () => act(base + '/make', { what: 'voice' }) }, 'Read aloud'),
           h('audio', { 'data-voice': '1', controls: true, preload: 'none', style: 'height:30px;max-width:230px', hidden: true }),
           h('span', { class: 'dim', 'data-vnote': '1', style: 'font-size:12.5px' }))),
@@ -865,9 +867,16 @@ function patchShot(p, s, i, est, fast) {
   card.querySelector('[data-vmake]').disabled = !canSpeak || !(s.caption || '').trim() || ST.jobs.some(j => j.project === p.id && j.shot === s.id && j.kind === 'voice' && (j.status === 'waiting' || j.status === 'running'));
   if (vplay.dataset.file !== (s.voice || '')) { vplay.dataset.file = s.voice || ''; vplay.hidden = !s.voice; if (s.voice) vplay.src = `/media/${p.id}/${s.voice}`; else vplay.removeAttribute('src'); }
   const words = (s.caption || '').trim().split(/\s+/).filter(Boolean).length, takes = s.voice ? s.voice_seconds || 0 : words / 2.6;
-  card.querySelector('[data-vnote]').textContent = !words ? '' : takes + 0.45 > (s.seconds || 5) + 0.3
+  card.querySelector('[data-vnote]').textContent = !words ? '' : s.video && s.lips_video === s.video && s.lips_voice && s.lips_voice !== s.voice
+    ? 'The line was read again after this clip was filmed to it: make the video again for the lips to match.'
+    : takes + 0.45 > (s.seconds || 5) + 0.3
     ? `${s.voice ? 'Takes' : 'About'} ${takes.toFixed(1)} seconds to say, longer than this shot: it will run on into the next one.`
     : s.voice ? `${takes.toFixed(1)} seconds` : '';
+  // Lip sync: offered on a character's line; only LTX 2.5 can film it.
+  const lips = card.querySelector('[data-lips]');
+  lips.hidden = !s.speaker;
+  const lipsBox = lips.querySelector('input'); if (document.activeElement !== lipsBox) lipsBox.checked = s.lips !== false;
+  lips.querySelector('span').textContent = ST.video_engine === 'ltx' ? 'Lips move with the line' : 'Lips move with the line (with LTX 2.5 as the video model)';
   const who = card.querySelector('[data-t="who"]');
   if (who && document.activeElement !== who && who.value.split(',').map(x => x.trim()).filter(Boolean).join(', ') !== (s.who || []).join(', ')) who.value = (s.who || []).join(', ');
   setIfIdle(card.querySelector('[data-t="seconds"]'), String(s.seconds || 3));

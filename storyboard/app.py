@@ -9,6 +9,7 @@ while keeping the Mac awake.
 Runs on the Python that ComfyUI already uses. Standard library only, plus aiohttp
 (which ComfyUI installs) for the live progress bar.
 """
+import array
 import hashlib
 import json
 import math
@@ -803,9 +804,12 @@ def wan14_graph(text, w, h, frames, seed, prefix, start_image=None):
     return g
 
 
-def ltx_graph(text, w, h, frames, seed, prefix, start_image=None):
+def ltx_graph(text, w, h, frames, seed, prefix, start_image=None, voice=None):
     """A video from LTX 2.5: w x h is the finished size, the first pass runs at half of it. The model makes sound
-    along with the picture; the sound is left out, since a movie's sound here comes from its own tracks."""
+    along with the picture; the sound is left out, since a movie's sound here comes from its own tracks.
+    voice: lip sync. A sound file in ComfyUI's input folder (the shot's spoken line, where the movie will play it)
+    is put in as the clip's sound and kept as it is, so the model only makes the picture, and the speaker's mouth
+    is made to fit the words. This is the recipe of ComfyUI's own LTX-2.3 image-and-audio-to-video template."""
     model = models.slot("video_model")
     n = lambda kind, **inputs: {"class_type": kind, "inputs": inputs}
     g = {
@@ -851,6 +855,12 @@ def ltx_graph(text, w, h, frames, seed, prefix, start_image=None):
         g["34"] = n("LTXVImgToVideoInplace", vae=["3", 0], image=["32", 0], latent=["18", 0], strength=1.0, bypass=False)
         g["10"]["inputs"]["video_latent"] = ["33", 0]
         g["19"]["inputs"]["video_latent"] = ["34", 0]
+    if voice:  # the sound latents are marked as finished (a mask of 0); the second pass is handed them, mask and all
+        g["40"] = n("LoadAudio", audio=voice)
+        g["41"] = n("TrimAudioDuration", audio=["40", 0], start_index=0.0, duration=frames / FPS)
+        g["42"] = n("LTXVAudioVAEEncode", audio=["41", 0], audio_vae=["4", 0])
+        g["43"] = n("SolidMask", value=0.0, width=1024, height=1024)
+        g["9"] = n("SetLatentNoiseMask", samples=["42", 0], mask=["43", 0])
     return g
 
 
@@ -1458,6 +1468,33 @@ def voice_print(p, s):
     return voice_print_of(line_voice(p, s), " ".join((s.get("caption") or "").split()))
 
 
+def wants_lips(p, s):
+    """Is this shot's clip to be filmed to its spoken line (lip sync)? When a character says it ("Spoken by") and
+    its "Lips move with the line" box is left ticked. Only LTX 2.5 can do it; the Wan models film as before."""
+    return bool(s.get("speaker")) and s.get("lips", True) is not False and bool((s.get("caption") or "").strip())
+
+
+def lips_tracks(line, parts, folder, stem):
+    """A shot's spoken line as the video model hears it, one sound file per part of the clip: silence, then the line
+    from voices.LEAD seconds after the shot begins (where the finished movie plays a line it was filmed to), then
+    silence to the part's end. Part n starts where the parts before it end (the join drops the frame they share)."""
+    a = voices.load(line)
+    if a is None:
+        raise JobFailed("The spoken line of this shot could not be read back, so the lips cannot be fitted to it.")
+    total = (sum(parts) * FPS + 1) / FPS
+    full = array.array("h", bytes(2 * int(round(total * voices.RATE))))
+    k = int(round(voices.LEAD * voices.RATE))
+    piece = a[:max(0, len(full) - k)]
+    full[k:k + len(piece)] = piece
+    names, at = [], 0
+    for n, part in enumerate(parts):
+        start, length = int(round(at * voices.RATE)), int(round(video_frames(part) / FPS * voices.RATE))
+        names.append(f"{stem}_line{n}.wav")
+        voices.save(full[start:start + length], folder / names[-1])
+        at += part
+    return names
+
+
 def narration_todo(p, again=False):
     """The shots whose narration line still has to be read aloud: never read, or changed since (or all of them)."""
     return [s for s in p["shots"] if (s.get("caption") or "").strip()
@@ -1674,9 +1711,18 @@ def who_is_who(p, s):
     return " ".join(f"{name} is {lower_first(kind)}." for name, kind in kinds if kind)
 
 
-def video_prompt(p, s):
-    return " ".join(x for x in (sentence(s.get("motion")), who_is_who(p, s), sentence(s.get("text")),
-                                sentence(p.get("style"))) if x)
+def video_prompt(p, s, lips=False):
+    """lips: the shot is filmed to its spoken line (lip sync), so the words and who says them are part of it."""
+    return " ".join(x for x in (sentence(s.get("motion")), lips_sentence(p, s) if lips else "", who_is_who(p, s),
+                                sentence(s.get("text")), sentence(p.get("style"))) if x)
+
+
+def lips_sentence(p, s):
+    """Who speaks the shot's line, and the words: the first character in the shot, else the person in the picture."""
+    named = {"who": s.get("who"), "text": f"{s.get('motion') or ''} {s.get('text') or ''}"}
+    cast = shot_cast(p, named)
+    who = cast[0]["name"].strip() if cast else "The person in the picture"
+    return f'{who} speaks, saying: "{" ".join((s.get("caption") or "").split())}"'
 
 
 def shot_seed(p, s, key):
@@ -2245,6 +2291,9 @@ def run_job(job):
             job["seconds"], job["start_from"] = int(s.get("seconds", 3)), s.get("start_from", "picture")
             job["fast"] = is_fast(p)
             job["engine"] = video_engine()
+            job["lips"] = job["engine"] == "ltx" and wants_lips(p, s)
+            if job["lips"]:
+                text = video_prompt(p, s, lips=True)
             src = job["start_from"]
             if src == "picture" and s.get("image"):
                 src_image = ("copy", mdir / s["image"])
@@ -2276,11 +2325,29 @@ def run_job(job):
                 else:
                     last_frame(src_image[1], input_dir / start_name)
             parts = split_seconds(job["seconds"])
+            lines = []
+            if job.get("lips"):  # lip sync: the line is read first (in a second or two) if it is not read as it is now
+                with LOCK:
+                    p = P[job["project"]]
+                    _, s = find_shot(p, job["shot"])
+                    fresh = bool(s and s.get("voice") and (mdir / s["voice"]).exists()
+                                 and s.get("voice_print") == voice_print(p, s))
+                if not fresh:
+                    run_voice_job(job)
+                    job.pop("stage", None)
+                with LOCK:
+                    _, s = find_shot(P[job["project"]], job["shot"])
+                    if s is None:
+                        raise JobFailed("The shot was deleted while this was being made.")
+                    job["lips_voice"] = s["voice"]
+                lines = lips_tracks(mdir / job["lips_voice"], parts, input_dir, f"storyboard_{job['id']}")
+                leftovers += [input_dir / x for x in lines]
             made = []
             for n, part in enumerate(parts):
                 job["part"], job["parts"] = n + 1, len(parts)
                 if engine == "ltx":
-                    graph = ltx_graph(text, w, h, video_frames(part), seed + n, f"{prefix}_{n}", start_name)
+                    graph = ltx_graph(text, w, h, video_frames(part), seed + n, f"{prefix}_{n}", start_name,
+                                      voice=lines[n] if lines else None)
                 elif engine == "wan14":
                     graph = wan14_graph(text, w, h, part * WAN14_FPS + 1, seed + n, f"{prefix}_{n}", start_name)
                 else:
@@ -2318,6 +2385,8 @@ def run_job(job):
             shutil.move(str(produced), str(mdir / name))
             s.setdefault(hist, []).append(name)
             s[key] = name
+            if key == "video" and job.get("lips"):  # the movie plays this line exactly where the mouth expects it
+                s["lips_video"], s["lips_voice"] = name, job.get("lips_voice")
             save_project(p)
     finally:
         for f in leftovers:
@@ -2486,6 +2555,7 @@ def state_view():
             "projects": list(P.values()), "shapes": {k: v["label"] for k, v in SHAPES.items()},
             "kinds": KINDS, "seconds_choices": SECONDS_CHOICES,
             "turbo": turbo_available() and video_engine() == "wan",  # only Wan 5B has a separate fast mode
+            "video_engine": video_engine(),  # "ltx" can film a character's line with lip sync
             "kits": models.summary().get("kits", {}),  # which model kits are here (the Models page has the details)
             # music: can it be written here, in which styles, and whose score was changed in the studio since
             "music": dict(zip(("ready", "why"), music.composer_ready()),
@@ -2576,6 +2646,8 @@ def export_movie(pid):
         narrator = dict(p.get("narrator") or {})
         said = [mdir / s["voice"] if narrator.get("on") and s.get("voice") and (s.get("caption") or "").strip()
                 and (mdir / s["voice"]).exists() else None for s in used]
+        # a line whose clip was filmed to it (lip sync) starts exactly where the mouth expects it
+        pinned = [bool(v) and s.get("lips_video") == s.get("video") for s, v in zip(used, said)]
         caps, shape = captions.settings(p), p.get("shape", "wide")
         lines = [{"caption": s.get("caption") or "", "title": s.get("title") or "",
                   "voice": (float(s.get("voice_seconds") or 0) or None) if v else None} for s, v in zip(used, said)]
@@ -2648,7 +2720,7 @@ def export_movie(pid):
                 begins.append(at)
                 at += media_seconds(clip)
             spoken = out.with_name(out.stem + "_narration.wav")
-            spans = voices.track(list(zip(begins, said)), length, spoken)
+            spans = voices.track(list(zip(begins, said, pinned)), length, spoken)
             if spans:
                 under = ",volume='" + voices.dip(spans, VOICE_DIPS.get(narrator.get("music"), VOICE_DIPS["medium"])) + "':eval=frame"
             else:
@@ -3191,6 +3263,8 @@ class Handler(BaseHTTPRequestHandler):
                             s["sound"] = str(b["sound"])[:240]
                         if "speaker" in b:  # a character's line: read in that character's voice, not the narrator's
                             s["speaker"] = clean(b["speaker"], 60)
+                        if "lips" in b:  # lip sync: with LTX 2.5 the clip is filmed to the character's line
+                            s["lips"] = bool(b["lips"])
                         if "title" in b:  # big words over this shot in the finished movie
                             s["title"] = str(b["title"])[:300]
                         if "steady" in b:  # a continued scene keeps the light it starts with

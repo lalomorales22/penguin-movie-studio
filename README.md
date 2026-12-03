@@ -26,6 +26,13 @@ movie while its shot plays, in one of three looks and three sizes, at the bottom
 carry a title, big words over the picture such as CHAPTER ONE. A button on each shot shows its words on its
 picture before anything is made, and a .srt file with the captions is saved next to the movie.
 
+**Characters who speak, with lip sync.** A shot's line can be said by a character in a voice of their own
+instead of the narrator's: choose the voice in the "Spoken by" list under the line. With LTX 2.5 as the video
+model (see Models), such a shot is filmed to its line. The line is read aloud first, and that recording is handed
+to the video model as the clip's sound, so the mouth of the character who says it moves with the words. When the
+movie is put together, the line plays exactly where the mouth expects it. A box next to the voice switches this
+off for a shot whose speaker is off screen.
+
 ![Two character pictures and two shots drawn from them](docs/character-pictures.png)
 
 **Music.** A music studio (it began as an app of its own, LilyKeys): a playable piano, a score editor that
@@ -65,7 +72,8 @@ files from [Lightricks/LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5) (you 
 its prompt reader in `text_encoders`, its video and audio finishers in `vae` and its x2 upscaler in
 `latent_upscale_models`. A GGUF copy of the model also needs the ComfyUI-GGUF add-on. The Models page says what
 is still missing. LTX is sharper but slower here: about 16 minutes for a 5-second clip on a 32 GB M4, and it
-wants 32 GB of memory.
+wants 32 GB of memory. It makes sound along with the picture, which is why it is the model that can film a
+character's line with lip sync.
 
 Wan 2.2 A14B (image to video) is the third choice. Put its high-noise and low-noise files side by side in
 `diffusion_models` (for example `Wan2.2-I2V-A14B-HighNoise-Q4_K_S.gguf` and `...-LowNoise-Q4_K_S.gguf` from
@@ -202,7 +210,7 @@ run code, so do not expose it to a network.
 | `storyboard/index.html` | The Movies page. |
 | `storyboard/music.py`, `storyboard/music/` | The Music section: engraving, composing, the gallery, audio files, and the studio pages. |
 | `storyboard/percussion.py` | The recorded drums: fetches the recordings and cuts them into the sounds the studio plays. |
-| `storyboard/voices.py` | The narrator: asks the voice model for a spoken line, evens out its loudness, and lays the lines on one track. |
+| `storyboard/voices.py` | The narrator and the characters' voices: asks the voice model for a spoken line, evens out its loudness, and lays the lines on one track (a line a clip was filmed to starts exactly where the mouth expects it). |
 | `storyboard/captions.py` | Words on the movie: draws captions and titles, times them to the shots and the narrator, and writes the .srt file. |
 | `storyboard/scenes.py` | Carrying a scene on from one shot into the next: drops the doubled frame at the join and keeps the light steady. |
 | `storyboard/models.py`, `storyboard/models.html` | The Models section: kits, the downloader, and which file each job uses. |
@@ -234,11 +242,22 @@ to `pip install` for the app itself.
 - The narrator is new, and so far for Apple silicon Macs only. Its voices come from a small model called Phonon
   (made by Gradium, English, Apache 2.0) that Ollama downloads and runs; Ollama has to be version 0.40.9 or newer.
   The voice is good for calm narration. Write numbers and initials the way they are said if it stumbles on them.
+  The same voices speak the characters' lines ("Spoken by" on a shot).
   A line that takes longer to say than its shot lasts runs on into the next shot, and the page tells you so.
   How far the music dips was set by measurement (11 dB under a spoken line, less or more if you choose), not by
   ear. A larger voice model that can be given a voice described in words, or copy one from a short recording
   (Qwen3-TTS, Apache 2.0), would fit behind the same few functions in `storyboard/voices.py`; it needs a Python
   environment of its own and a few gigabytes, and is not built in.
+- Lip sync is new. It works best on a face turned toward the camera and big enough to see: a beard or a side view
+  hides part of the mouth, and in a wide shot there is little of it to see. With several characters in a shot,
+  the first one in its Who box is the one who speaks, and the video model can still move the wrong mouth; film
+  it again, or leave only the speaker in the Who box. A line a clip was filmed to plays 0.45 seconds into its
+  shot. If the line before is still being said then, the two are heard together instead of the new one waiting.
+  A line read again after its clip was filmed no longer fits the mouth, and the shot says so. The Wan models
+  cannot listen to a line, so with them a shot is filmed as before.
+- Every clip and every finished movie has the video model in its file name (for example
+  `Pip_LTX-2.5_20261203_101500.mp4`). A movie whose clips were filmed by different models is brought to one size
+  when it is joined.
 - Songs with singing and the sounds of each shot are new. Both ran on the test Mac, from the first word to the
   finished movie, and what they made was checked by measurement (length, loudness, where the energy sits), which
   says a rain sound is a rain sound but not whether a song is a good one. The words of a song and the

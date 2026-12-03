@@ -187,25 +187,31 @@ def seconds(wav):
 
 def track(lines, total, wav):
     """One sound track of `total` seconds with the spoken lines on it. `lines` is a list of (when the shot begins,
-    the line's file or None). A line starts LEAD after its shot begins, or GAP after the line before it if that one is
-    still being said: a long line runs on into the next shot rather than being cut. Returns [(start, end)] of the
+    the line's file or None), or of (when the shot begins, the file, pinned). A line starts LEAD after its shot
+    begins, or GAP after the line before it if that one is still being said: a long line runs on into the next shot
+    rather than being cut. A pinned line (its clip was filmed to it: lip sync) always starts LEAD after its shot
+    begins; if the line before is still being said then, the two are heard together. Returns [(start, end)] of the
     lines that are on the track."""
     n = int(total * RATE)
     buf = array.array("h", bytes(2 * n))
     free_from, spans = 0.0, []
-    for begins, f in lines:
+    for begins, f, *pinned in lines:
         a = load(f) if f else None
         if a is None or not len(a):
             continue
-        start = max(begins + LEAD, free_from)
+        pinned = bool(pinned and pinned[0])
+        start = begins + LEAD if pinned else max(begins + LEAD, free_from)
         k = int(start * RATE)
         if k >= n:
             break
         a = a[:n - k]
-        buf[k:k + len(a)] = a
+        still = min(len(a), max(0, int((free_from - GAP) * RATE) - k)) if pinned else 0
+        for j in range(still):                 # over the end of the line before: both voices, kept within range
+            buf[k + j] = max(-32768, min(32767, buf[k + j] + a[j]))
+        buf[k + still:k + len(a)] = a[still:]
         end = start + len(a) / RATE
         spans.append((start, end))
-        free_from = end + GAP
+        free_from = max(free_from, end + GAP)
     save(buf, wav)
     return spans
 
@@ -217,7 +223,7 @@ def dip(spans, down_db):
     joined = []
     for start, end in spans:
         if joined and start - joined[-1][1] < 1.2:
-            joined[-1][1] = end
+            joined[-1][1] = max(joined[-1][1], end)
         else:
             joined.append([start, end])
     if not joined:
