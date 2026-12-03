@@ -809,6 +809,9 @@ function buildShot(p, s, i, unit) {
       h('textarea', { rows: 2, maxlength: 4000, 'data-t': 'caption', placeholder: 'Pip had always wondered what the sky felt like.', oninput: e => saveLater(s.id + 'c', base, { caption: e.target.value }) }, s.caption || ''),
       h('div', { 'data-vrow': '1', hidden: true },
         h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px' },
+          h('select', { 'data-t': 'speaker', title: 'Whose voice says this line: the narrator, or a character in their own voice', onchange: e => act(base, { speaker: e.target.value }) },
+            h('option', { value: '' }, 'Spoken by the narrator'),
+            ((ST.narrator || {}).voices || []).filter(v => v !== 'default').map(v => h('option', { value: v, selected: v === (s.speaker || '') }, 'Spoken by ' + v))),
           h('button', { class: 'small', 'data-vmake': '1', title: 'Read this line aloud (again)', onclick: () => act(base + '/make', { what: 'voice' }) }, 'Read aloud'),
           h('audio', { 'data-voice': '1', controls: true, preload: 'none', style: 'height:30px;max-width:230px', hidden: true }),
           h('span', { class: 'dim', 'data-vnote': '1', style: 'font-size:12.5px' }))),
@@ -868,6 +871,7 @@ function patchShot(p, s, i, est, fast) {
   const who = card.querySelector('[data-t="who"]');
   if (who && document.activeElement !== who && who.value.split(',').map(x => x.trim()).filter(Boolean).join(', ') !== (s.who || []).join(', ')) who.value = (s.who || []).join(', ');
   setIfIdle(card.querySelector('[data-t="seconds"]'), String(s.seconds || 3));
+  setIfIdle(card.querySelector('[data-t="speaker"]'), s.speaker || '');
   const sf = card.querySelector('[data-t="start_from"]'); setIfIdle(sf, s.start_from || 'picture');
   sf.options[1].disabled = i === 0;
   for (const kind of ['image', 'video']) {

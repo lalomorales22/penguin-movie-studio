@@ -59,6 +59,22 @@ It also has a general Hugging Face downloader that explains a model in plain Eng
 and lets you use a different file of the same model family in place of a kit's. A model from another family
 can be downloaded, but the movie maker only knows how to drive the families its kits are made of.
 
+The video model can also be LTX 2.5 in place of Wan 2.2. Put one of its distilled model files in
+`ComfyUI/models/diffusion_models` and it appears in the Video model list on the Models page. It needs four more
+files from [Lightricks/LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5) (you accept its licence there first):
+its prompt reader in `text_encoders`, its video and audio finishers in `vae` and its x2 upscaler in
+`latent_upscale_models`. A GGUF copy of the model also needs the ComfyUI-GGUF add-on. The Models page says what
+is still missing. LTX is sharper but slower here: about 16 minutes for a 5-second clip on a 32 GB M4, and it
+wants 32 GB of memory.
+
+Wan 2.2 A14B (image to video) is the third choice. Put its high-noise and low-noise files side by side in
+`diffusion_models` (for example `Wan2.2-I2V-A14B-HighNoise-Q4_K_S.gguf` and `...-LowNoise-Q4_K_S.gguf` from
+[QuantStack/Wan2.2-I2V-A14B-GGUF](https://huggingface.co/QuantStack/Wan2.2-I2V-A14B-GGUF)) and choose the high-noise
+one as the video model. It also needs `wan_2.1_vae.safetensors` in `vae` and the two lightx2v 4-step add-ons
+(`wan2.2_i2v_A14b_*_noise_lora_rank64_lightx2v_4step_1022.safetensors` from
+[lightx2v/Wan2.2-Distill-Loras](https://huggingface.co/lightx2v/Wan2.2-Distill-Loras)) in `loras`. It uses the same
+prompt reader as the usual Wan model. All of it is Apache 2.0.
+
 ![The Models page: kits and what is installed](docs/models.jpg)
 
 ## What you need

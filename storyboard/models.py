@@ -479,6 +479,46 @@ def _gguf_reader(n):
     return n.endswith(".gguf") and "qwen" in n and "mmproj" not in n
 
 
+# LTX 2.5 is a second family of video model. Its distilled files can be chosen as the video model; it then films
+# with its own prompt reader, finishers and upscaler (these fixed files), not with the Wan ones in the slots below.
+LTX_PARTS = (
+    ("text_encoders", "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors"),
+    ("vae", "ltx-2.5-video-vae-bf16.safetensors"),
+    ("vae", "ltx-2.5-audio-vae-bf16.safetensors"),
+    ("latent_upscale_models", "ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors"),
+)
+LTX_READER, LTX_VAE, LTX_AUDIO_VAE, LTX_UPSCALER = (name for _, name in LTX_PARTS)
+
+
+def is_ltx(n):
+    """Is this file name an LTX 2.5 distilled video model (the official file or a GGUF copy of it)?"""
+    n = str(n).lower()
+    return n.startswith("ltx-2.5-") and "distilled" in n and "lora" not in n and n.endswith((".safetensors", ".gguf"))
+
+
+# Wan 2.2 A14B (image to video) is a third family. It is two models: one for the early, noisy steps and one for
+# the late steps. You choose the early ("high noise") file as the video model and the late one is found by its
+# name. It reads prompts with the same reader as Wan 2.2 5B (the video prompt reader slot) and needs the Wan 2.1
+# finisher and a pair of 4-step add-ons (these fixed files).
+WAN14_VAE = "wan_2.1_vae.safetensors"
+WAN14_LORAS = ("wan2.2_i2v_A14b_high_noise_lora_rank64_lightx2v_4step_1022.safetensors",
+               "wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.safetensors")
+
+
+def is_wan14(n):
+    """Is this file name the early ("high noise") half of Wan 2.2 A14B image to video?"""
+    n = str(n).lower().replace("-", "_")
+    return "i2v" in n and "a14b" in n.replace("_14b", "a14b") and "high" in n and n.endswith((".safetensors", ".gguf"))
+
+
+def wan14_low(high):
+    """The late ("low noise") half that goes with an early half, by name."""
+    for a, b in (("HighNoise", "LowNoise"), ("high_noise", "low_noise"), ("highnoise", "lownoise")):
+        if a in high:
+            return high.replace(a, b)
+    return ""
+
+
 SLOTS = [
     {"name": "picture_model", "label": "Picture model", "does": "draws the pictures", "folder": "diffusion_models",
      "default": "qwen_image_2.1_turbo_int8_convrot.safetensors",
@@ -491,7 +531,8 @@ SLOTS = [
      "match": lambda n: fnmatch.fnmatch(n, "qwen_image_2.1_vae*.safetensors")},
     {"name": "video_model", "label": "Video model", "does": "films the videos", "folder": "diffusion_models",
      "default": "wan2.2_ti2v_5B_fp16.safetensors",
-     "match": lambda n: fnmatch.fnmatch(n, "wan2.2_ti2v_5b*.safetensors") and "turbo" not in n},
+     "match": lambda n: (fnmatch.fnmatch(n, "wan2.2_ti2v_5b*.safetensors") and "turbo" not in n) or is_ltx(n)
+     or is_wan14(n)},
     {"name": "video_reader", "label": "Video prompt reader", "does": "reads the prompt for videos",
      "folder": "text_encoders", "default": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
      "match": lambda n: fnmatch.fnmatch(n, "umt5_xxl*.safetensors")},
@@ -545,6 +586,37 @@ def slot_kind(name):
     return _reader_kind(slot(name)) if name == "picture_reader" else ""
 
 
+def video_family():
+    """Which family films the videos: "ltx" (LTX 2.5), "wan14" (Wan 2.2 A14B) or "wan" (Wan 2.2 5B, the usual one).
+    A file that is not on this computer counts as the usual one."""
+    chosen = slot("video_model")
+    if not (COMFY_MODELS / "diffusion_models" / chosen).is_file():
+        return "wan"
+    return "ltx" if is_ltx(chosen) else "wan14" if is_wan14(chosen) else "wan"
+
+
+def wan14_missing():
+    """What Wan 2.2 A14B still needs here besides its early half, as names for the person. [] when it can film."""
+    high = slot("video_model")
+    low = wan14_low(high)
+    missing = [] if low and (COMFY_MODELS / "diffusion_models" / low).is_file() else [low or "its low-noise half"]
+    missing += [n for n in (WAN14_VAE,) if not (COMFY_MODELS / "vae" / n).is_file()]
+    missing += [n for n in WAN14_LORAS if not (COMFY_MODELS / "loras" / n).is_file()]
+    if not (COMFY_MODELS / "text_encoders" / slot("video_reader")).is_file():
+        missing.append(slot("video_reader"))
+    if high.lower().endswith(".gguf") and not (COMFY_DIR / "custom_nodes" / "ComfyUI-GGUF").is_dir():
+        missing.append("the ComfyUI-GGUF add-on")
+    return missing
+
+
+def ltx_missing():
+    """What LTX 2.5 still needs here besides the model itself, as names for the person. [] when it can film."""
+    missing = [name for folder, name in LTX_PARTS if not (COMFY_MODELS / folder / name).is_file()]
+    if slot("video_model").lower().endswith(".gguf") and not (COMFY_DIR / "custom_nodes" / "ComfyUI-GGUF").is_dir():
+        missing.append("the ComfyUI-GGUF add-on")
+    return missing
+
+
 def vision_reader():
     """An official picture prompt reader that is on this computer (the only kind that can look at
     character pictures): the chosen one if it is official, else any other. "" if there is none."""
@@ -570,6 +642,12 @@ def why_not(job, model=True):
     person. "" when every file that job loads is here. model=False leaves the model itself out of
     the check (fast video brings its own) and looks only at the prompt reader and the finisher."""
     slots, thing, kit_id = JOB_NEEDS[job]
+    family = video_family() if job == "video" else ""
+    if family in ("ltx", "wan14"):  # these film with their own files, not (all) the ones in the slots
+        missing = ltx_missing() if family == "ltx" else wan14_missing()
+        name = "LTX 2.5" if family == "ltx" else "Wan 2.2 A14B"
+        return (f"The {name} video model also needs " + ", ".join(missing) + ". Add what is missing to ComfyUI, "
+                "or open Models and choose another video model.") if missing else ""
     if all((COMFY_MODELS / SLOT[n]["folder"] / slot(n)).is_file() for n in (slots if model else slots[1:])):
         return ""
     with jobs_lock:
@@ -589,7 +667,20 @@ def slots_view():
                  "kind": _reader_kind(n) if s["name"] == "picture_reader" else ""} for n in files]
         out.append({"name": s["name"], "label": s["label"], "does": s["does"], "folder": s["folder"],
                     "default": s["default"], "value": value, "here": value in files, "options": opts,
-                    "kind": _reader_kind(value) if s["name"] == "picture_reader" else ""})
+                    "kind": _reader_kind(value) if s["name"] == "picture_reader" else "", "note": ""})
+        if s["name"] == "video_model" and is_wan14(value) and value in files:
+            missing = wan14_missing()
+            out[-1]["note"] = ("Wan 2.2 A14B uses this file for the early steps and " + (wan14_low(value) or "its low-noise half")
+                               + " for the late ones, with 4-step add-ons and the Wan 2.1 finisher. It uses the video "
+                               "prompt reader below but not the finisher below, and there is no separate fast setting. "
+                               + ("It cannot film yet. Still missing: " + ", ".join(missing) + "." if missing else
+                                  "Everything it needs is here."))
+        if s["name"] == "video_model" and is_ltx(value) and value in files:
+            missing = ltx_missing()
+            out[-1]["note"] = ("LTX 2.5 films with its own prompt reader, finishers and upscaler, so the two choices "
+                               "below are not used while it is chosen, and there is no separate fast setting. "
+                               + ("It cannot film yet. Still missing: " + ", ".join(missing) + "." if missing else
+                                  "Everything it needs is here."))
     return out
 
 

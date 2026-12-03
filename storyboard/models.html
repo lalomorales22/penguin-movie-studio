@@ -557,7 +557,7 @@ function drawSlots() {
   $('slots').innerHTML = ST.slots.map(s => {
     let opts = s.options.map(o => `<option value="${esc(o.file)}" ${o.file === s.value ? 'selected' : ''}>${esc(o.file)}${o.default ? '  (the usual one)' : ''}${o.link ? '  (from your downloads)' : ''}</option>`).join('');
     if (!s.here) opts = `<option value="${esc(s.value)}" selected>${esc(s.value)}  (not here yet)</option>` + opts;
-    let note = '';
+    let note = s.note || '';
     if (s.name === 'picture_reader') {
       note = s.kind === 'gguf'
         ? 'This is a GGUF reader. ' + (ST.gguf_addon ? '' : 'It needs the ComfyUI-GGUF add-on, which is not installed here. ') + 'It cannot look at character pictures, so pictures drawn from a character picture still use an official reader.'

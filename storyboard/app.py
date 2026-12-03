@@ -107,6 +107,22 @@ FAST_SHIFT = 5
 WAN_NEGATIVE = ("色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，"
                 "丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，"
                 "静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走")
+# LTX 2.5 (chosen as the video model on the Models page): the distilled model in two passes, as in ComfyUI's own
+# LTX-2.5 image-to-video template. The first pass films at half size in 8 steps, the picture is doubled, and a
+# second pass of 3 steps sharpens it. No guidance, so the fast and best-quality settings make no difference to it.
+LTX_SIGMAS = "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"
+LTX_SIGMAS_2 = "0.85, 0.7250, 0.4219, 0.0"
+LTX_NEGATIVE = "pc game, console game, video game, cartoon, childish, ugly"
+# The finished size of an LTX video for each shape. Each side is a multiple of 64, so half of it suits the first pass.
+LTX_VIDEO = {"wide": (896, 512), "tall": (512, 896), "square": (704, 704)}
+# Rough seconds for an LTX clip, measured on a 32 GB M4 (a 5-second clip at 1024x576 took 19.5 minutes): loading the
+# model and its large prompt reader and decoding the frames, plus the two passes for each frame at 1024x576.
+LTX_BASE, LTX_PER_FRAME = 430, 6.0
+# Wan 2.2 A14B (image to video, chosen as the video model on the Models page): ComfyUI's own template with its 4-step
+# add-ons. The early half runs steps 0-2 and the late half steps 2-4, no guidance. It films at 16 frames a second
+# (the join brings it to 24). The time is a first guess; it corrects itself after the first clips.
+WAN14_FPS, WAN14_STEPS, WAN14_SPLIT, WAN14_SHIFT = 16, 4, 2, 5
+WAN14_BASE, WAN14_PER_FRAME = 300, 14.0
 FPS = 24
 MAX_PART = 5  # the video model makes at most 5 seconds in one go; longer clips are made in parts and joined
 SECONDS_CHOICES = (1, 2, 3, 4, 5, 10, 15)
@@ -149,7 +165,7 @@ LOCK = threading.RLock()
 S = {
     "settings": {"mode": "now", "night_start": "22:00", "night_end": "07:00", "text_model": ""},
     "jobs": [],
-    "calib": {"image": 1.0, "image_ref": 1.0, "video": 1.0, "video_fast": 1.0, "music": 1.0},
+    "calib": {"image": 1.0, "image_ref": 1.0, "video": 1.0, "video_fast": 1.0, "video_ltx": 1.0, "video_wan14": 1.0, "music": 1.0},
 }
 P = {}  # project id -> project
 PROGRESS = {}  # prompt_id -> (step, steps, first_step_time, last_time)
@@ -333,7 +349,29 @@ def turbo_available():
 
 def is_fast(p):
     """Fast video is the default whenever the Turbo add-on is installed."""
-    return turbo_available() and (p or {}).get("speed", "fast") != "best"
+    return video_engine() == "wan" and turbo_available() and (p or {}).get("speed", "fast") != "best"
+
+
+def video_engine():
+    """Which family films the videos now: "wan" (Wan 2.2 5B), "ltx" (LTX 2.5) or "wan14" (Wan 2.2 A14B).
+    Only "wan" has the fast and best-quality settings; the others have one speed."""
+    return models.video_family()
+
+
+# The video model's short name goes into every clip's and movie's file name, so a file always says what filmed it.
+ENGINE_TAGS = {"wan": "Wan2.2-5B", "ltx": "LTX-2.5", "wan14": "Wan2.2-A14B"}
+MODEL_TAG = re.compile(r"_(" + "|".join(re.escape(t) for t in ENGINE_TAGS.values()) + r")\.\w+$")
+
+
+def clip_model(name):
+    """The video model named in a clip's file name, or None for a clip made before names carried it."""
+    m = MODEL_TAG.search(name or "")
+    return m.group(1) if m else None
+
+
+def job_engine(job):
+    """The family of a video job: the current choice while it waits, the one it ran with afterwards."""
+    return video_engine() if job["status"] == "waiting" else job.get("engine") or "wan"
 
 
 def refs_available():
@@ -456,15 +494,27 @@ def calib_key(job):
         return "music" if job.get("compose", True) and not job.get("song") else None
     if job["kind"] in ("sfx", "voice"):
         return None
+    if job_engine(job) in ("ltx", "wan14"):
+        return "video_" + job_engine(job)
     return "video_fast" if job_params(job)[2] else "video"
 
 
-def estimate(kind, shape_key, seconds=3, fast=False, refs=0):
-    """Rough seconds a job takes on this Mac, corrected by how past jobs actually went."""
+def estimate(kind, shape_key, seconds=3, fast=False, refs=0, engine=None):
+    """Rough seconds a job takes on this Mac, corrected by how past jobs actually went. `engine` is the family that
+    films a video (None: whichever video model is chosen now)."""
     if kind == "image":
         if refs:  # each reference picture is extra work in every step, and a bigger encoder is loaded
             return (REF_BASE + REF_EACH * refs) * S["calib"]["image_ref"]
         return 230 * S["calib"]["image"]
+    engine = engine or video_engine()
+    if kind == "video" and engine == "wan14":
+        w, h = SHAPES.get(shape_key, SHAPES["wide"])["video"]
+        return sum(WAN14_BASE + WAN14_PER_FRAME * (part * WAN14_FPS + 1) * (w * h) / (832 * 480)
+                   for part in split_seconds(seconds)) * S["calib"]["video_wan14"]
+    if kind == "video" and engine == "ltx":
+        w, h = LTX_VIDEO.get(shape_key, LTX_VIDEO["wide"])
+        return sum(LTX_BASE + LTX_PER_FRAME * video_frames(part) * (w * h) / (1024 * 576)
+                   for part in split_seconds(seconds)) * S["calib"]["video_ltx"]
     w, h = SHAPES.get(shape_key, SHAPES["wide"])["video"]
     size = (w * h) / (832 * 480)
     total = 0.0
@@ -497,7 +547,8 @@ def estimate_job(job):
         return estimate("image", "square")
     p = P.get(job["project"])
     seconds, _, fast = job_params(job)
-    return estimate(job["kind"], (p or {}).get("shape", "wide"), seconds, fast, job_refs(job))
+    return estimate(job["kind"], (p or {}).get("shape", "wide"), seconds, fast, job_refs(job),
+                    engine=job_engine(job) if job["kind"] == "video" else None)
 
 
 def calibrate(job, actual):
@@ -710,6 +761,96 @@ def wan_graph(text, w, h, frames, seed, prefix, start_image=None, fast=False):
             g["48"]["inputs"]["model"] = ["40", 0]
         g["48"]["inputs"]["shift"] = FAST_SHIFT
         g["3"]["inputs"].update(steps=FAST_STEPS, cfg=1, sampler_name=FAST_SAMPLER)
+    return g
+
+
+def wan14_graph(text, w, h, frames, seed, prefix, start_image=None):
+    """A video from Wan 2.2 A14B: the early half for the first steps, the late half for the rest, each with its
+    4-step add-on, as in ComfyUI's own Wan 2.2 14B image-to-video template."""
+    high = models.slot("video_model")
+    low = models.wan14_low(high)
+    unet = (lambda name: {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": name}} if name.lower().endswith(".gguf")
+            else {"class_type": "UNETLoader", "inputs": {"unet_name": name, "weight_dtype": "default"}})
+    n = lambda kind, **inputs: {"class_type": kind, "inputs": inputs}
+    common = dict(add_noise="enable", noise_seed=seed, steps=WAN14_STEPS, cfg=1, sampler_name="euler", scheduler="simple",
+                  positive=["7", 0], negative=["7", 1], return_with_leftover_noise="enable")
+    g = {
+        "1": unet(high), "2": unet(low),
+        "3": n("LoraLoaderModelOnly", model=["1", 0], lora_name=models.WAN14_LORAS[0], strength_model=1.0),
+        "4": n("LoraLoaderModelOnly", model=["2", 0], lora_name=models.WAN14_LORAS[1], strength_model=1.0),
+        "5": n("ModelSamplingSD3", model=["3", 0], shift=WAN14_SHIFT),
+        "6": n("ModelSamplingSD3", model=["4", 0], shift=WAN14_SHIFT),
+        "8": n("CLIPLoader", clip_name=models.slot("video_reader"), type="wan", device="default"),
+        "9": n("CLIPTextEncode", text=text, clip=["8", 0]),
+        "10": n("CLIPTextEncode", text=WAN_NEGATIVE, clip=["8", 0]),
+        "11": n("VAELoader", vae_name=models.WAN14_VAE),
+        "7": n("WanImageToVideo", positive=["9", 0], negative=["10", 0], vae=["11", 0], width=w, height=h,
+               length=frames, batch_size=1),
+        "12": n("KSamplerAdvanced", model=["5", 0], latent_image=["7", 2], start_at_step=0, end_at_step=WAN14_SPLIT,
+                **common),
+        "13": n("KSamplerAdvanced", model=["6", 0], latent_image=["12", 0], start_at_step=WAN14_SPLIT,
+                end_at_step=10000, **dict(common, add_noise="disable", noise_seed=0, return_with_leftover_noise="disable")),
+        "14": n("VAEDecode", samples=["13", 0], vae=["11", 0]),
+        "57": n("CreateVideo", fps=WAN14_FPS, bit_depth="auto", color_space="sRGB", chroma_subsampling="auto", codec="none",
+                images=["14", 0]),
+        "58": {"class_type": "SaveVideo",
+               "inputs": {"filename_prefix": prefix, "format": "auto", "format.codec": "auto", "codec": "auto",
+                          "video": ["57", 0]}},
+    }
+    if start_image:
+        g["15"] = n("LoadImage", image=start_image)
+        g["7"]["inputs"]["start_image"] = ["15", 0]
+    return g
+
+
+def ltx_graph(text, w, h, frames, seed, prefix, start_image=None):
+    """A video from LTX 2.5: w x h is the finished size, the first pass runs at half of it. The model makes sound
+    along with the picture; the sound is left out, since a movie's sound here comes from its own tracks."""
+    model = models.slot("video_model")
+    n = lambda kind, **inputs: {"class_type": kind, "inputs": inputs}
+    g = {
+        "1": (n("UnetLoaderGGUF", unet_name=model) if model.lower().endswith(".gguf") else
+              n("UNETLoader", unet_name=model, weight_dtype="default")),
+        "2": n("CLIPLoader", clip_name=models.LTX_READER, type="ltxv", device="default"),
+        "3": n("VAELoader", vae_name=models.LTX_VAE),
+        "4": n("VAELoader", vae_name=models.LTX_AUDIO_VAE),
+        "5": n("CLIPTextEncode", text=text, clip=["2", 0]),
+        "6": n("CLIPTextEncode", text=LTX_NEGATIVE, clip=["2", 0]),
+        "7": n("LTXVConditioning", positive=["5", 0], negative=["6", 0], frame_rate=FPS),
+        "8": n("EmptyLTXVLatentVideo", width=w // 2, height=h // 2, length=frames, batch_size=1),
+        "9": n("LTXVEmptyLatentAudio", audio_vae=["4", 0], frames_number=frames, frame_rate=FPS, batch_size=1),
+        "10": n("LTXVConcatAVLatent", video_latent=["8", 0], audio_latent=["9", 0]),
+        "11": n("LTXVDualCFGGuider", model=["1", 0], positive=["7", 0], negative=["7", 1], video_cfg=1, audio_cfg=1),
+        "12": n("KSamplerSelect", sampler_name="euler_ancestral"),
+        "13": n("RandomNoise", noise_seed=seed),
+        "14": n("ManualSigmas", sigmas=LTX_SIGMAS),
+        "15": n("SamplerCustomAdvanced", noise=["13", 0], guider=["11", 0], sampler=["12", 0], sigmas=["14", 0],
+                latent_image=["10", 0]),
+        "16": n("LTXVSeparateAVLatent", av_latent=["15", 0]),
+        "17": n("LatentUpscaleModelLoader", model_name=models.LTX_UPSCALER),
+        "18": n("LTXVLatentUpsampler", samples=["16", 0], upscale_model=["17", 0], vae=["3", 0]),
+        "19": n("LTXVConcatAVLatent", video_latent=["18", 0], audio_latent=["16", 1]),
+        "20": n("RandomNoise", noise_seed=seed + 1),
+        "21": n("ManualSigmas", sigmas=LTX_SIGMAS_2),
+        "22": n("SamplerCustomAdvanced", noise=["20", 0], guider=["11", 0], sampler=["12", 0], sigmas=["21", 0],
+                latent_image=["19", 0]),
+        "23": n("LTXVSeparateAVLatent", av_latent=["22", 0]),
+        "24": n("VAEDecodeTiled", samples=["23", 0], vae=["3", 0], tile_size=512, overlap=64, temporal_size=64,
+                temporal_overlap=16),
+        "57": n("CreateVideo", fps=FPS, bit_depth="auto", color_space="sRGB", chroma_subsampling="auto", codec="none",
+                images=["24", 0]),
+        "58": {"class_type": "SaveVideo",
+               "inputs": {"filename_prefix": prefix, "format": "auto", "format.codec": "auto", "codec": "auto",
+                          "video": ["57", 0]}},
+    }
+    if start_image:  # the picture is the first frame of both passes
+        g["30"] = n("LoadImage", image=start_image)
+        g["31"] = n("ImageScale", image=["30", 0], upscale_method="lanczos", width=w, height=h, crop="center")
+        g["32"] = n("LTXVPreprocess", image=["31", 0], img_compression=18)
+        g["33"] = n("LTXVImgToVideoInplace", vae=["3", 0], image=["32", 0], latent=["8", 0], strength=0.7, bypass=False)
+        g["34"] = n("LTXVImgToVideoInplace", vae=["3", 0], image=["32", 0], latent=["18", 0], strength=1.0, bypass=False)
+        g["10"]["inputs"]["video_latent"] = ["33", 0]
+        g["19"]["inputs"]["video_latent"] = ["34", 0]
     return g
 
 
@@ -1307,9 +1448,14 @@ def voice_print_of(voice, words):
     return hashlib.sha1(f"{voice}\n{words}".encode()).hexdigest()[:12] if words else ""
 
 
+def line_voice(p, s):
+    """Whose voice reads a shot's line: the character who says it (the shot's "Spoken by"), else the narrator."""
+    return s.get("speaker") or (p.get("narrator") or {}).get("voice") or ""
+
+
 def voice_print(p, s):
     """What a shot's spoken line was made from: the words and the voice. When either changes, the line is stale."""
-    return voice_print_of((p.get("narrator") or {}).get("voice") or "", " ".join((s.get("caption") or "").split()))
+    return voice_print_of(line_voice(p, s), " ".join((s.get("caption") or "").split()))
 
 
 def narration_todo(p, again=False):
@@ -2025,7 +2171,8 @@ def run_voice_job(job):
         if s is None:
             raise JobFailed("The shot was deleted while this was being made.")
         words = " ".join((s.get("caption") or "").split())
-        want = (p.get("narrator") or {}).get("voice") or ""
+        want = line_voice(p, s)
+        spoken_by = s.get("speaker") or ""
         mdir = media_dir(p["id"])
         mdir.mkdir(parents=True, exist_ok=True)
         name = f"{s['id']}_voice_{len(s.get('voices', [])) + 1}.wav"
@@ -2048,11 +2195,11 @@ def run_voice_job(job):
             (mdir / name).unlink(missing_ok=True)
             raise JobFailed("The shot was deleted while this was being made.")
         nar = p.setdefault("narrator", {"on": True, "voice": "", "music": "medium"})
-        if not nar.get("voice"):
+        if not nar.get("voice") and not spoken_by:
             nar["voice"] = voice          # the first line read decides the voice, until another is chosen
         s.setdefault("voices", []).append(name)
         s["voice"] = name
-        s["voice_print"] = voice_print_of(want or nar["voice"], words)   # what this reading was made from
+        s["voice_print"] = voice_print_of(want or line_voice(p, s), words)   # what this reading was made from
         s["voice_seconds"] = round(length, 2)
         save_project(p)
 
@@ -2097,6 +2244,7 @@ def run_job(job):
         if job["kind"] == "video":
             job["seconds"], job["start_from"] = int(s.get("seconds", 3)), s.get("start_from", "picture")
             job["fast"] = is_fast(p)
+            job["engine"] = video_engine()
             src = job["start_from"]
             if src == "picture" and s.get("image"):
                 src_image = ("copy", mdir / s["image"])
@@ -2117,7 +2265,8 @@ def run_job(job):
             produced = submit_and_wait(job, qwen_graph(text, w, h, seed, prefix, ref_names))
             leftovers.append(produced)
         else:
-            w, h = shape["video"]
+            engine = job.get("engine") or "wan"
+            w, h = LTX_VIDEO[p.get("shape", "wide")] if engine == "ltx" else shape["video"]
             start_name = None
             if src_image:
                 start_name = f"storyboard_{job['id']}_0.png"
@@ -2130,8 +2279,13 @@ def run_job(job):
             made = []
             for n, part in enumerate(parts):
                 job["part"], job["parts"] = n + 1, len(parts)
-                graph = wan_graph(text, w, h, video_frames(part), seed + n, f"{prefix}_{n}", start_name,
-                                  fast=bool(job.get("fast")))
+                if engine == "ltx":
+                    graph = ltx_graph(text, w, h, video_frames(part), seed + n, f"{prefix}_{n}", start_name)
+                elif engine == "wan14":
+                    graph = wan14_graph(text, w, h, part * WAN14_FPS + 1, seed + n, f"{prefix}_{n}", start_name)
+                else:
+                    graph = wan_graph(text, w, h, video_frames(part), seed + n, f"{prefix}_{n}", start_name,
+                                      fast=bool(job.get("fast")))
                 clip = submit_and_wait(job, graph)
                 made.append(clip)
                 leftovers.append(clip)
@@ -2159,7 +2313,8 @@ def run_job(job):
             if s is None:
                 raise JobFailed("The shot was deleted while this was being made.")
             key, hist = ("image", "images") if job["kind"] == "image" else ("video", "videos")
-            name = f"{s['id']}_{key}_{len(s.get(hist, [])) + 1}{produced.suffix}"
+            tag = f"_{ENGINE_TAGS.get(job.get('engine') or video_engine(), 'Wan2.2-5B')}" if key == "video" else ""
+            name = f"{s['id']}_{key}_{len(s.get(hist, [])) + 1}{tag}{produced.suffix}"
             shutil.move(str(produced), str(mdir / name))
             s.setdefault(hist, []).append(name)
             s[key] = name
@@ -2181,6 +2336,7 @@ def worker():
             with LOCK:
                 if job["kind"] == "video":
                     job["seconds"], job["start_from"], job["fast"] = job_params(job)
+                    job["engine"] = video_engine()
                 job["status"] = "running"
                 job["started"] = time.time()
                 job["attempts"] = job.get("attempts", 0) + 1
@@ -2329,7 +2485,7 @@ def state_view():
             "awake": proc is not None and proc.poll() is None,
             "projects": list(P.values()), "shapes": {k: v["label"] for k, v in SHAPES.items()},
             "kinds": KINDS, "seconds_choices": SECONDS_CHOICES,
-            "turbo": turbo_available(),
+            "turbo": turbo_available() and video_engine() == "wan",  # only Wan 5B has a separate fast mode
             "kits": models.summary().get("kits", {}),  # which model kits are here (the Models page has the details)
             # music: can it be written here, in which styles, and whose score was changed in the studio since
             "music": dict(zip(("ready", "why"), music.composer_ready()),
@@ -2384,6 +2540,17 @@ def safe_name(name):
     return re.sub(r"[^A-Za-z0-9 _-]+", "", name).strip().replace(" ", "_")[:60] or "project"
 
 
+def clip_size(path):
+    """(width, height) of a video file, or None if it cannot be read."""
+    r = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                        "-of", "csv=p=0:s=x", str(path)], capture_output=True, text=True)
+    try:
+        w, h = r.stdout.strip().split("x")[:2]
+        return int(w), int(h)
+    except ValueError:
+        return None
+
+
 def media_seconds(path):
     """How long a video or audio file lasts, in seconds (0 if it cannot be read)."""
     r = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
@@ -2416,7 +2583,10 @@ def export_movie(pid):
         raise ValueError("There are no finished videos to join yet.")
     out_dir = PROJECTS / pid / "exports"
     out_dir.mkdir(exist_ok=True)
-    out = out_dir / f"{safe_name(p['name'])}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.mp4"
+    # the movie's name says which video model(s) filmed its clips, e.g. Anime_Claus_LTX-2.5_20261126_101500.mp4
+    tags = list(dict.fromkeys(t for t in (clip_model(c.name) for c in clips) if t))
+    label = "_" + "+".join(tags) if tags else ""
+    out = out_dir / f"{safe_name(p['name'])}{label}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.mp4"
     audio = audio if audio and audio.exists() else None
     picture = out.with_name(out.stem + "_picture.mp4") if audio or any(sfx) or any(said) else out
     listing = out_dir / "_join.txt"
@@ -2437,11 +2607,27 @@ def export_movie(pid):
         except Exception as e:  # the movie is still joined, without its words
             log(f"captions: they could not be drawn ({e})")
             words = []
-    extra, chain, label = captions.overlay(words, 1, FPS) if words else ([], "", "")
-    r = subprocess.run([FFMPEG, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing)] + extra
-                       + (["-filter_complex", chain, "-map", label] if words else [])
-                       + ["-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", str(FPS), "-crf", "17", "-movflags", "+faststart",
-                          str(picture)], capture_output=True, text=True)
+    sizes = [clip_size(c) for c in clips]
+    if len(set(sizes)) > 1 and sizes[0]:
+        # Clips filmed by different video models differ in size: bring every one to the size of the first,
+        # join them in the filter, then lay the words over the joined picture.
+        w, h = sizes[0]
+        cmd = [FFMPEG, "-y", "-v", "error"]
+        for c in clips:
+            cmd += ["-i", str(c)]
+        chain = "".join(f"[{n}:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps={FPS},"
+                        f"setpts=PTS-STARTPTS[v{n}];" for n in range(len(clips)))
+        chain += "".join(f"[v{n}]" for n in range(len(clips))) + f"concat=n={len(clips)}:v=1:a=0[joined]"
+        extra, over, last = captions.overlay(words, len(clips), FPS, source="[joined]") if words else ([], "", "[joined]")
+        r = subprocess.run(cmd + extra + ["-filter_complex", chain + (";" + over if over else ""), "-map", last, "-an",
+                                          "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", str(FPS), "-crf", "17",
+                                          "-movflags", "+faststart", str(picture)], capture_output=True, text=True)
+    else:
+        extra, chain, last = captions.overlay(words, 1, FPS) if words else ([], "", "")
+        r = subprocess.run([FFMPEG, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing)] + extra
+                           + (["-filter_complex", chain, "-map", last] if words else [])
+                           + ["-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", str(FPS), "-crf", "17", "-movflags", "+faststart",
+                              str(picture)], capture_output=True, text=True)
     listing.unlink(missing_ok=True)
     shutil.rmtree(work, ignore_errors=True)
     if r.returncode != 0 or not picture.exists():
@@ -3003,6 +3189,8 @@ class Handler(BaseHTTPRequestHandler):
                             s["motion"] = str(b["motion"])[:1000]
                         if "sound" in b:
                             s["sound"] = str(b["sound"])[:240]
+                        if "speaker" in b:  # a character's line: read in that character's voice, not the narrator's
+                            s["speaker"] = clean(b["speaker"], 60)
                         if "title" in b:  # big words over this shot in the finished movie
                             s["title"] = str(b["title"])[:300]
                         if "steady" in b:  # a continued scene keeps the light it starts with
