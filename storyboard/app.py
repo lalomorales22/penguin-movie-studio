@@ -1711,10 +1711,20 @@ def who_is_who(p, s):
     return " ".join(f"{name} is {lower_first(kind)}." for name, kind in kinds if kind)
 
 
-def video_prompt(p, s, lips=False):
-    """lips: the shot is filmed to its spoken line (lip sync), so the words and who says them are part of it."""
+def video_prompt(p, s, lips=False, engine=None):
+    """lips: the shot is filmed to its spoken line (lip sync), so the words and who says them are part of it.
+    engine "ltx": the look is given without its "no ..." parts (positive_only)."""
+    style = positive_only(p.get("style")) if engine == "ltx" else p.get("style")
     return " ".join(x for x in (sentence(s.get("motion")), lips_sentence(p, s) if lips else "", who_is_who(p, s),
-                                sentence(s.get("text")), sentence(p.get("style"))) if x)
+                                sentence(s.get("text")), sentence(style)) if x)
+
+
+def positive_only(words):
+    """The words without their "no ..." parts: "Soft light, no text, no watermark" -> "Soft light". LTX 2.5 films here
+    without a negative prompt (a guidance of 1), so naming what should not be in a clip only puts it there: a look
+    that said "no captions, no subtitles" gave a speaking character's clip made-up subtitles."""
+    out = re.sub(r"(?:^|(?<=[,.;]))\s*(?:no|not|without|never)\b[^,.;]*[,.;]?", "", words or "", flags=re.I)
+    return re.sub(r"\s*[,;]\s*$", "", out.strip()).strip()
 
 
 def lips_sentence(p, s):
@@ -2292,8 +2302,8 @@ def run_job(job):
             job["fast"] = is_fast(p)
             job["engine"] = video_engine()
             job["lips"] = job["engine"] == "ltx" and wants_lips(p, s)
-            if job["lips"]:
-                text = video_prompt(p, s, lips=True)
+            if job["engine"] == "ltx":  # the look without its "no ..." parts, and the spoken line for lip sync
+                text = video_prompt(p, s, lips=job["lips"], engine="ltx")
             src = job["start_from"]
             if src == "picture" and s.get("image"):
                 src_image = ("copy", mdir / s["image"])

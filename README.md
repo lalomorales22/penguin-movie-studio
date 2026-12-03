@@ -72,7 +72,8 @@ files from [Lightricks/LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5) (you 
 its prompt reader in `text_encoders`, its video and audio finishers in `vae` and its x2 upscaler in
 `latent_upscale_models`. A GGUF copy of the model also needs the ComfyUI-GGUF add-on. The Models page says what
 is still missing. LTX is sharper but slower here: about 16 minutes for a 5-second clip on a 32 GB M4, and it
-wants 32 GB of memory. It makes sound along with the picture, which is why it is the model that can film a
+wants 32 GB of memory (on the 24 GB Mac mini a 5-second clip with lip sync took about 15 minutes, leaning on up
+to 9 GB of swap). It makes sound along with the picture, which is why it is the model that can film a
 character's line with lip sync.
 
 Wan 2.2 A14B (image to video) is the third choice. Put its high-noise and low-noise files side by side in
@@ -174,6 +175,7 @@ Measured on a Mac mini (M4, 24 GB), at 832x480 for video:
 | A shot's picture drawn from character pictures | about 5 minutes |
 | A 5-second video (Fast) | about 11 minutes |
 | A 5-second video (best quality) | several times longer |
+| A 5-second video with LTX 2.5 (896x512, with lip sync) | about 15 minutes |
 | Music for a short movie | about 2 minutes |
 | A song with singing for a one-minute movie | about 2 and a half minutes |
 | The sounds of the shots of a one-minute movie | about a minute and a half |
@@ -248,13 +250,18 @@ to `pip install` for the app itself.
   ear. A larger voice model that can be given a voice described in words, or copy one from a short recording
   (Qwen3-TTS, Apache 2.0), would fit behind the same few functions in `storyboard/voices.py`; it needs a Python
   environment of its own and a few gigabytes, and is not built in.
-- Lip sync is new. It works best on a face turned toward the camera and big enough to see: a beard or a side view
-  hides part of the mouth, and in a wide shot there is little of it to see. With several characters in a shot,
-  the first one in its Who box is the one who speaks, and the video model can still move the wrong mouth; film
-  it again, or leave only the speaker in the Who box. A line a clip was filmed to plays 0.45 seconds into its
-  shot. If the line before is still being said then, the two are heard together instead of the new one waiting.
-  A line read again after its clip was filmed no longer fits the mouth, and the shot says so. The Wan models
-  cannot listen to a line, so with them a shot is filmed as before.
+- Lip sync is new. It works best on a close-up of a face turned toward the camera: at the size LTX films here
+  (896x512) the mouth of someone seen full length is a few pixels wide, and a big beard or mustache can hide it
+  altogether. In the first tests the mouth moved a little ahead of the words, by about a quarter of a second.
+  With several characters in a shot, the first one in its Who box is the one who speaks, and the video model can
+  still move the wrong mouth; film it again, or leave only the speaker in the Who box. LTX sometimes writes
+  made-up subtitles into a clip in which someone speaks, more so when the words it is given name them: it films
+  here without a list of things to leave out, so "no subtitles" in a project's look asks for subtitles. The app
+  therefore leaves the "no ..." parts of the look out of what it gives LTX. If a clip still has words on it, make
+  it again. A line a clip was filmed to plays 0.45 seconds into its shot. If the line before is still being said
+  then, the two are heard together instead of the new one waiting. A line read again after its clip was filmed
+  no longer fits the mouth, and the shot says so. The Wan models cannot listen to a line, so with them a shot is
+  filmed as before.
 - Every clip and every finished movie has the video model in its file name (for example
   `Pip_LTX-2.5_20261203_101500.mp4`). A movie whose clips were filmed by different models is brought to one size
   when it is joined.
