@@ -994,18 +994,20 @@ MAX_SECONDS = 20 * 60
 
 
 def _remove_folder(path):
-    """Delete a temporary folder. On Windows a program that was just stopped keeps its files a moment longer, so
-    there this keeps trying for a few seconds in the background instead of leaving the folder behind."""
+    """Delete a temporary folder. A program that was just stopped can go on with its files for a moment: on Windows
+    it keeps them open, and on a Mac the hidden browser was seen saving two files into its folder as it closed, while
+    the folder was being deleted. So the folder is deleted at once and then again in the background, for up to 15
+    seconds, until it is gone and stays gone, instead of being left behind."""
     def go():
+        gone = 0
         for _ in range(30):
-            shutil.rmtree(path, ignore_errors=True)
-            if not os.path.exists(path):
-                return
             time.sleep(0.5)
-    if WINDOWS:
-        threading.Thread(target=go, daemon=True).start()
-    else:
-        shutil.rmtree(path, ignore_errors=True)
+            shutil.rmtree(path, ignore_errors=True)
+            gone = gone + 1 if not os.path.exists(path) else 0
+            if gone == 2:  # gone, and still gone half a second later
+                return
+    shutil.rmtree(path, ignore_errors=True)
+    threading.Thread(target=go, daemon=True).start()
 
 
 def render_audio(spec, wav, timeout=900):
