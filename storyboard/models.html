@@ -55,7 +55,7 @@
   .kfile { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 10px; padding: 6px 0; border-top: 1px solid #f1f2f4; margin-top: 6px; }
   .kfile .mono { word-break: break-all; }
   .kfile .yes { color: var(--good); font-weight: 600; } .kfile .no { color: var(--dim); }
-  .kfile .what { grid-column: 1 / -1; color: var(--dim); }
+  .kfile .what { grid-column: 1 / -1; color: var(--dim); overflow-wrap: anywhere; }
   .kit .acts { margin-top: auto; padding-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
   /* ---- slots ---- */
@@ -455,6 +455,28 @@ function kitCard(k) {
       if (onWindows() || (ST && ST.system === 'Linux')) body += '<div class="knote dim">Ollama can only speak on Apple silicon Macs so far, so on this computer the download may not work yet.</div>';
       acts = `<button class="primary kbtn" data-kitdl="${k.id}">${k.last && k.last.state === 'error' ? 'Try again' : `Download (${size(k.bytes)})`}</button>`;
     }
+  } else if (k.kind === 'maker') {
+    // The voice maker: a program of its own (Seed-VC) with its own Python, for voices of your own.
+    body += `<div class="ksize">${size(k.bytes)} to download, about ${size(k.disk)} on disk</div>`;
+    body += `<details data-kit="${k.id}" ${openKits.has(k.id) ? 'open' : ''}><summary>What is in it</summary>` +
+      k.sources.map(s => `<div class="kfile"><span class="what">${esc(s.what)}. ${size(s.bytes)}, from ${esc(s.from)}. Licence: ${esc(s.licence)}.</span></div>`).join('') +
+      `<div class="kfile"><span class="what">All of it goes in ${esc(k.folder)}, apart from the rest of the app.</span></div></details>`;
+    if (k.licence && k.licence.note) body += `<div class="klic">${esc(k.licence.note)} <a href="${esc(k.licence.url)}" target="_blank" rel="noopener">Seed-VC's page</a></div>`;
+    if (k.job) {
+      body += `<div class="knote">${esc(k.job.note || 'Getting ready')}</div>` + progressBlock(k.job);
+      acts = `<button class="small" data-cancel="${k.job.id}">Cancel</button>`;
+    } else if (state === 'ready') {
+      body += `<div class="knote">Ready. ${k.mine ? `You have ${k.mine} voice${k.mine > 1 ? 's' : ''} of your own.` : 'Make a voice of your own with Your voices… in a movie’s Narrator box.'}</div>`;
+    } else if (!k.supported) {
+      body += `<div class="knote">${esc(k.maker.why)}</div>`;
+    } else if (!k.uv) {
+      body += `<div class="knote">The voice maker is set up with uv, which ${setupFile()} installs. Run ${setupFile()} in the app's folder, then come back here.</div>`;
+    } else {
+      if (k.last && k.last.state === 'error') body += `<div class="err">${esc(plainError(k.last.error))}</div>`;
+      if (k.last && k.last.state === 'cancelled') body += '<div class="knote dim">Stopped. Carrying on picks up where it left off.</div>';
+      const again = k.last && k.last.state === 'error' ? 'Try again' : (k.last && k.last.state === 'cancelled') || state === 'partial' ? 'Carry on' : `Download (${size(k.bytes)})`;
+      acts = `<button class="primary kbtn" data-kitdl="${k.id}">${again}</button>`;
+    }
   } else if (k.kind === 'sounds') {
     const have = music ? +music.sounds || 0 : k.have, want = music ? +music.sounds_wanted || k.wanted : k.wanted;
     state = have >= want ? 'ready' : have ? 'partial' : 'missing';
@@ -763,7 +785,7 @@ function drawJobs(jobs) {
     let meta = j.total > 1 ? `${word[j.state]} · ${size(j.done)} of ${size(j.total)} (${pct.toFixed(pct < 10 ? 1 : 0)}%)` : word[j.state];
     if (j.state === 'running' && j.total > 1 && j.done >= j.total) meta = 'Finishing up, writing to the drive…';
     else if (j.state === 'running' && j.speed > 0) meta += ` · ${size(j.speed)}/s · ${eta((j.total - j.done) / j.speed)}`;
-    const head = j.kind === 'kit' ? `<span class="tag KIT">Kit</span> <b>${esc(j.title)}</b>`
+    const head = j.kind === 'kit' || j.kind === 'maker' ? `<span class="tag KIT">Kit</span> <b>${esc(j.title)}</b>`
       : `<span class="tag ${j.format}">${LABEL[j.format] || esc(j.format)}</span> <span class="mono">${esc(j.repo)}</span>`;
     return `<div class="job"><div class="job-top"><div>${head}</div>` +
       `<div style="display:flex;gap:8px">${live ? `<button class="small" data-cancel="${j.id}">Cancel</button>` : ''}` +
@@ -861,7 +883,7 @@ async function poll() {
     s.jobs.forEach(j => {
       const was = jobStates[j.id];
       if (was && was !== j.state) {
-        const what = j.kind === 'kit' ? j.title : j.repo.split('/').pop();
+        const what = j.kind === 'kit' || j.kind === 'maker' ? j.title : j.repo.split('/').pop();
         if (j.state === 'done') { say(`All done! ${what} is ready.`, 'happy'); toast(`${what} is ready.`); }
         if (j.state === 'error') { say('Oh no, that download failed. The reason is in the Downloads box.', 'sad'); toast(`The download of ${what} failed. The reason is in the Downloads box.`); }
       }

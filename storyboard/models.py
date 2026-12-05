@@ -21,6 +21,7 @@ command that comes with it, one at a time, and can always be stopped and picked 
 """
 import atexit
 import fnmatch
+import hashlib
 import http.client
 import json
 import ntpath
@@ -38,7 +39,7 @@ import time
 import urllib.request
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 WINDOWS = os.name == "nt"
 
@@ -77,6 +78,7 @@ find_new_programs()  # before anything below (or in the modules loaded after thi
 
 import percussion  # the recorded drums and percussion: a kit that fetches and cuts its own recordings
 import voices  # the narrator's voice: Ollama fetches it and does the speaking
+import voice_engine  # the voice maker's own program: what its kit installs (nothing heavy is loaded here)
 
 HERE = Path(__file__).resolve().parent
 COMFY_DIR = Path(os.environ.get("COMFY_DIR", HERE.parent / "ComfyUI")).resolve()
@@ -278,6 +280,29 @@ KITS = [
      "licence": {"name": "apache-2.0", "url": "https://ollama.com/library/phonon",
                  "note": "English only. The voices are made by Gradium and come through Ollama, which has to be version "
                          "0.40.9 or newer. So far Ollama can only speak on Apple silicon Macs."}},
+    # Your own voices: the voice maker is a program of its own (Seed-VC, GPL-3.0) with its own Python, in the folder
+    # voice-engine next to the engine's. The app only sends it lines and gets lines back (voices.py, voice_engine.py).
+    {"id": "maker", "kind": "maker", "optional": True, "title": "Voice maker (Seed-VC)",
+     "about": "Makes voices of your own. Record 10 to 30 seconds of a voice, yours or that of someone who said yes, "
+              "and typed lines can be spoken in it, and lines you record can be turned into it. It all runs on this "
+              "computer. An extra: your own recordings work without it.",
+     "bytes": voice_engine.TOTAL_BYTES, "disk": voice_engine.DISK_BYTES,
+     "sources": [{"what": f"Python {voice_engine.PYTHON} for the voice maker alone (python-build-standalone, fetched by uv)",
+                  "from": "github.com/astral-sh/python-build-standalone", "bytes": voice_engine.PYTHON_BYTES,
+                  "licence": "PSF-2.0"},
+                 {"what": f"Seed-VC by Plachtaa, the program itself ({voice_engine.SEEDVC_FILES} files of version "
+                          f"{voice_engine.SEEDVC_COMMIT[:7]})", "from": "github.com/" + voice_engine.SEEDVC_REPO,
+                  "bytes": voice_engine.SEEDVC_BYTES, "licence": "GPL-3.0"},
+                 {"what": f"The Python parts it runs on: PyTorch {voice_engine.NEEDS[0].split('==')[1]} and "
+                          f"{len(voice_engine.PINS) - 1} more, each at a fixed version", "from": "pypi.org",
+                  "bytes": voice_engine.PACKAGE_BYTES, "licence": "mostly BSD, MIT and Apache-2.0"}]
+                + [{"what": voice_engine.MODEL_WHAT.get(repo, repo), "from": "huggingface.co/" + repo,
+                    "bytes": sum(b for _f, b in files), "licence": lic}
+                   for repo, _rev, _folder, files, lic in voice_engine.MODELS],
+     "licence": {"name": "GPL-3.0", "url": "https://github.com/Plachtaa/seed-vc",
+                 "note": "Seed-VC is free software under the GPL-3.0 licence. It is installed as a program of its own "
+                         "in the voice-engine folder and the app only talks to it. Make voices only of yourself, or of "
+                         "people who said yes. Apple silicon Macs only, so far."}},
 ]
 KIT = {k["id"]: k for k in KITS}
 
@@ -335,6 +360,10 @@ def _kit_state(kit, snap, block=False):
         return "ready" if w["models"] else "missing"
     if kind == "voice":
         return "downloading" if live else "ready" if voices.state(block=block)["ready"] else "missing"
+    if kind == "maker":
+        if live:
+            return "downloading"
+        return "ready" if voices.maker_state()["ready"] else "partial" if voices.engine_python().exists() else "missing"
     files = _kit_files(kit)
     if kind == "fast":
         m, b = kit["merged"], kit["base"]
@@ -381,6 +410,9 @@ def kit_view(kit, snap):
         v["writer"] = writer_status()          # is Ollama installed and running: it does the downloading and the speaking
         v["voice"] = voices.state(block=True)
         v["bytes"] = kit["bytes"]
+    elif kind == "maker":
+        v.update(maker=voices.maker_state(), supported=voices.maker_supported(), uv=bool(find_uv()), bytes=kit["bytes"],
+                 disk=kit["disk"], sources=kit["sources"], mine=len(voices.mine()), folder=str(voices.ENGINE_DIR))
     else:
         files = _kit_files(kit)
         v["files"] = files
@@ -1343,6 +1375,8 @@ def _final(job, path):
 def job_done_bytes(job):
     if job["kind"] == "ollama":
         return min(job.get("done_bytes", 0), job["total"])
+    if job["kind"] == "maker":
+        return min(_maker_done(job), job["total"])
     dest = Path(job["dest"])
     done = 0
     for f, size in job["files"].items():
@@ -1601,6 +1635,8 @@ def worker():
         try:
             if job["kind"] == "kit":
                 run_kit_job(job)
+            elif job["kind"] == "maker":
+                run_maker_job(job)
             elif job["kind"] == "ollama":
                 run_ollama_job(job)
             else:
@@ -1655,6 +1691,8 @@ def start_kit(kit_id):
     kit = KIT.get(str(kit_id))
     if kit is not None and kit["kind"] == "voice":
         return start_voice_pull()
+    if kit is not None and kit["kind"] == "maker":
+        return start_maker()
     if kit is None or kit["kind"] not in ("files", "fast"):
         raise ValueError("That is not a kit I can download.")
     if not COMFY_DIR.is_dir():
@@ -1709,6 +1747,165 @@ def start_voice_pull():
             raise ValueError("Ollama is already downloading something. Try again when that is done.")
         job = _new_job(kind="ollama", kit="voices", title=kit["title"], repo=kit["model"], format="OLLAMA",
                        dest="", root="", files={kit["model"]: 0}, total=kit["bytes"])
+        _enqueue(job)
+    return job_view(job)
+
+
+# ---------------------------------------------------------------- the voice maker (your own voices)
+
+def find_uv():
+    """uv, which sets up the voice maker's own Python (setup.command installs it with Homebrew)."""
+    for c in (shutil.which("uv"), "/opt/homebrew/bin/uv", "/usr/local/bin/uv", str(Path.home() / ".local" / "bin" / "uv")):
+        if c and Path(c).is_file():
+            return c
+    return None
+
+
+def _git_blob(data):
+    """The name git gives a file's contents (its blob id): what GitHub lists for each file, to check a download by."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def _tree_bytes(folder):
+    """Bytes in the files under a folder, links not counted."""
+    total = 0
+    for top, _dirs, names in os.walk(folder):
+        for n in names:
+            f = os.path.join(top, n)
+            try:
+                if not os.path.islink(f):
+                    total += os.path.getsize(f)
+            except OSError:
+                pass
+    return total
+
+
+def _maker_done(job):
+    """How far the voice maker's install has come, in bytes of what it downloads (the models are counted as they
+    come in; the other steps when they are done)."""
+    ve, step = voice_engine, job.get("step", 0)
+    done = ve.PYTHON_BYTES if voices.engine_python().exists() else 0
+    done += ve.SEEDVC_BYTES if step > 2 else min(job.get("code_bytes", 0), ve.SEEDVC_BYTES)
+    done += ve.PACKAGE_BYTES if step > 3 else 0
+    return done + min(_tree_bytes(voices.SEEDVC_DIR / "checkpoints"), ve.MODEL_BYTES)
+
+
+def _maker_code(job, dest):
+    """Seed-VC's code at its fixed version: only the files the speech model needs, each checked against what
+    GitHub lists for that version, so what runs is exactly that version."""
+    ve = voice_engine
+    url = f"https://api.github.com/repos/{ve.SEEDVC_REPO}/git/trees/{ve.SEEDVC_COMMIT}?recursive=1"
+    with OPENER.open(urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"}), timeout=60) as r:
+        tree = json.load(r)
+    want = [t for t in tree.get("tree", []) if t.get("type") == "blob" and any(
+        t["path"] == part or (part.endswith("/") and t["path"].startswith(part)) for part in ve.SEEDVC_PARTS)]
+    if tree.get("truncated") or len(want) != ve.SEEDVC_FILES or sum(t["size"] for t in want) != ve.SEEDVC_BYTES:
+        raise RuntimeError("GitHub did not list Seed-VC's files the way the voice maker expects. Try again later.")
+    job["code_bytes"] = 0
+    for t in want:
+        if job["cancel"]:
+            raise RuntimeError("Stopped.")
+        f = dest / t["path"]
+        if not (f.is_file() and _git_blob(f.read_bytes()) == t["sha"]):
+            raw = f"https://raw.githubusercontent.com/{ve.SEEDVC_REPO}/{ve.SEEDVC_COMMIT}/{quote(t['path'])}"
+            with OPENER.open(raw, timeout=60) as r:
+                data = r.read()
+            if _git_blob(data) != t["sha"]:
+                raise RuntimeError(f"Seed-VC's file {t['path']} came in damaged. Try again.")
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(data)
+        job["code_bytes"] += t["size"]
+
+
+def _maker_step(job, step, cmd, env):
+    """One step of the voice maker's install, its output written to data/voice-maker.log. Returns its last lines."""
+    job["note"] = step
+    out = []
+    DATA.mkdir(parents=True, exist_ok=True)
+    with open(DATA / "voice-maker.log", "ab") as logf:
+        logf.write(f"\n== {datetime.now():%Y-%m-%d %H:%M:%S} {step}\n".encode())
+        proc = subprocess.Popen([str(c) for c in cmd], cwd=str(voices.ENGINE_DIR), env=env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        job["proc"] = proc
+        try:
+            for line in proc.stdout:
+                logf.write(line)
+                text = line.decode("utf-8", "replace").strip()
+                if text:
+                    out.append(text)
+                    del out[:-40]
+            code = proc.wait()
+        finally:
+            job["proc"] = None
+    if job["cancel"]:
+        raise RuntimeError("Stopped.")
+    if code != 0:
+        errors = [l for l in out if l.startswith('{"error"')]
+        said = json.loads(errors[-1])["error"] if errors else " / ".join(l for l in out[-3:])
+        raise RuntimeError(f"{step}: that did not work. {said or f'(exit code {code})'}")
+    return out
+
+
+def run_maker_job(job):
+    """Install the voice maker in its own folder (voices.ENGINE_DIR): a Python of its own, Seed-VC's code at a fixed
+    version, the Python parts it needs at fixed versions and its four models, then a quick check that it all loads.
+    A step that is done already takes a moment the next time, so a stopped install carries on where it was."""
+    ve, eng = voice_engine, voices.ENGINE_DIR
+    eng.mkdir(parents=True, exist_ok=True)
+    (eng / ".ready").unlink(missing_ok=True)
+    uv = find_uv()
+    if not uv:
+        raise RuntimeError(f"The voice maker is set up with uv, which {SETUP_FILE} installs. "
+                           f"Double-click {SETUP_FILE} in the app's folder, then try again.")
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("PYTHON", "VIRTUAL_ENV", "CONDA", "UV_", "HF_", "TRANSFORMERS_"))}
+    env.update(UV_PYTHON_INSTALL_DIR=str(eng / "python"), UV_CACHE_DIR=str(eng / ".uv-cache"), UV_NO_CONFIG="1",
+               UV_MANAGED_PYTHON="1", HF_HUB_DISABLE_TELEMETRY="1", HF_HUB_DISABLE_XET="1",
+               HF_HUB_DISABLE_PROGRESS_BARS="1",
+               # its caches in its own folder, not in your home folder's (and no Hugging Face sign-in is used)
+               HF_HOME=str(eng / ".cache" / "huggingface"), MPLCONFIGDIR=str(eng / ".cache" / "matplotlib"))
+    py = voices.engine_python()
+    job["step"] = 1
+    if not py.exists():
+        _maker_step(job, f"Python {ve.PYTHON} for the voice maker", [uv, "venv", "--python", ve.PYTHON, eng / "venv"], env)
+    job["step"], job["note"] = 2, "Seed-VC's code"
+    _maker_code(job, voices.SEEDVC_DIR)
+    job["step"] = 3
+    pins = eng / "pins.txt"
+    pins.write_text("\n".join(ve.PINS) + "\n")
+    _maker_step(job, f"The Python parts (PyTorch and {len(ve.PINS) - 1} more)",
+                [uv, "pip", "install", "--python", py, "-c", pins, "-b", pins, *ve.NEEDS], env)
+    job["step"] = 4
+    _maker_step(job, "The voice models", [py, "-I", "-u", HERE / "voice_engine.py", "fetch", eng], env)
+    job["step"] = 5
+    out = _maker_step(job, "A quick check that it all loads", [py, "-I", "-u", HERE / "voice_engine.py", "check", eng], env)
+    said = next((json.loads(l) for l in reversed(out) if l.startswith("{")), {})
+    if not said.get("ok"):
+        raise RuntimeError("The voice maker is installed but does not start: " + str(said.get("error") or "it said nothing"))
+    (eng / ".ready").write_text(json.dumps({"made": time.time(), "seed_vc": ve.SEEDVC_COMMIT,
+                                            "torch": said.get("torch"), "device": said.get("device")}))
+    shutil.rmtree(eng / ".uv-cache", ignore_errors=True)  # the downloaded packages: installed now, and 1 GB
+    job["state"] = "done"
+
+
+def start_maker():
+    """Install the voice maker (Apple silicon Macs only, so far)."""
+    kit = KIT["maker"]
+    if voices.maker_state()["ready"]:
+        raise ValueError("The voice maker is already here.")
+    if not voices.maker_supported():
+        raise ValueError(voices.NOT_ON_THIS)
+    if not find_uv():
+        raise ValueError(f"The voice maker is set up with uv, which {SETUP_FILE} installs. "
+                         f"Double-click {SETUP_FILE} in the app's folder, then try again.")
+    with jobs_lock:
+        if any(j["kit"] == "maker" and j["state"] in ("queued", "running") for j in jobs):
+            raise ValueError("The voice maker is already downloading.")
+        # (while it installs, the downloaded Python parts are kept as well, until the end)
+        _room_check(voices.ENGINE_DIR, max(0, kit["disk"] + voice_engine.PACKAGE_BYTES - _tree_bytes(voices.ENGINE_DIR)),
+                    jobs)
+        job = _new_job(kind="maker", kit="maker", title=kit["title"], repo=voice_engine.SEEDVC_REPO, format="KIT",
+                       dest=str(voices.ENGINE_DIR), root=str(voices.ENGINE_DIR.parent), total=kit["bytes"])
         _enqueue(job)
     return job_view(job)
 

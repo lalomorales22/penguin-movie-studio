@@ -161,6 +161,7 @@ VOICE_DIPS = {"quiet": -15.0, "medium": -11.0, "loud": -7.0}
 KIND_WORDS ={"story": "story film", "book": "picture-book film", "commercial": "commercial", "movie": "film",
               "music": "music video", "other": "film"}
 AUDIO_EXT = (".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg")
+OWN_MAX = 60  # seconds: the longest recording of your own a shot's line can be (it is cut there)
 
 LOCK = threading.RLock()
 S = {
@@ -542,8 +543,8 @@ def estimate_job(job):
         return (90 + 1.6 * movie) * S["calib"]["music"]
     if job["kind"] == "sfx":  # two or three seconds a sound; the first of a movie also has the descriptions written
         return 10
-    if job["kind"] == "voice":  # a line is spoken in a fraction of a second
-        return 3
+    if job["kind"] == "voice":  # a line is spoken in a fraction of a second; one of your own voices takes longer
+        return 20 if uses_maker(job) else 3
     if job["kind"] == "ref":
         return estimate("image", "square")
     p = P.get(job["project"])
@@ -1315,6 +1316,8 @@ def job_label(job):
     if job["kind"] == "sfx":
         return f"Sounds: {p['name']}, {unit} {i + 1}" if s else f"Sounds: {p['name']} (deleted {unit})"
     if job["kind"] == "voice":
+        if s and s.get("own"):  # the shot's own recording, turned into one of your voices
+            return f"Your line in {voices.name_of(s.get('own_as'))}: {p['name']}, {unit} {i + 1}"
         return f"Narration: {p['name']}, {unit} {i + 1}" if s else f"Narration: {p['name']} (deleted {unit})"
     what = "Picture" if job["kind"] == "image" else f"Video ({job_params(job)[0]} s{', fast' if job_params(job)[2] else ''})"
     return f"{what}: {p['name']}, {unit} {i + 1}" if s else f"{what}: {p['name']} (deleted {unit})"
@@ -1432,8 +1435,12 @@ def begin_project(pid):
         p.pop("begin_error", None)
         if (p.get("sounds") or {}).get("on") and models.kit_ready("effects"):
             n += queue_sounds(pid)
-        if (p.get("narrator") or {}).get("on") and voices.state()["ready"]:
-            n += queue_narration(pid)
+        read = (p.get("narrator") or {}).get("on") and voices.state()["ready"]
+        maker = voices.maker_state()["ready"]  # without it a recording is heard as it was recorded
+        for s in narration_todo(p):
+            if (maker if s.get("own") else read):
+                add_job(pid, s["id"], "voice")
+                n += 1
         if (p.get("music") or {}).get("on") and not p.get("soundtrack") and not pending(pid, None, "music"):
             add_job(pid, None, "music", compose=True)  # after the videos, before the movie is put together
             n += 1
@@ -1468,10 +1475,54 @@ def voice_print(p, s):
     return voice_print_of(line_voice(p, s), " ".join((s.get("caption") or "").split()))
 
 
+def own_stale(s):
+    """Is this shot's own recording still to be turned into the voice chosen for it (or chosen since)? A turned line
+    remembers what it was made from: [the recording, the voice] (own_voice_for)."""
+    return bool(s.get("own") and s.get("own_as")) and (
+        not s.get("own_voice") or s.get("own_voice_for") != [s.get("own"), s.get("own_as")])
+
+
+def heard(p, s, mdir):
+    """What the movie plays over this shot, and how long it lasts: the shot's own recording when it has one (always
+    heard: as it was recorded, or turned into one of your voices once that is made), else its line read aloud when
+    the project's narrator is on. (None, None) when nothing is said over it."""
+    if s.get("own"):
+        if s.get("own_as") and not own_stale(s) and (mdir / s["own_voice"]).exists():
+            return mdir / s["own_voice"], s.get("own_voice_seconds")
+        if (mdir / s["own"]).exists():
+            return mdir / s["own"], s.get("own_seconds")
+    if ((p.get("narrator") or {}).get("on") and s.get("voice") and (s.get("caption") or "").strip()
+            and (mdir / s["voice"]).exists()):
+        return mdir / s["voice"], s.get("voice_seconds")
+    return None, None
+
+
+def check_voice_choice(v):
+    """A voice of your own can be chosen for a line only where the voice maker can speak in it: a plain no otherwise."""
+    if voices.is_mine(v):
+        if not voices.voice_info(v):
+            raise ValueError("That voice of yours is not on this computer.")
+        maker = voices.maker_state()
+        if not maker["ready"]:
+            raise ValueError(maker["why"])
+
+
+def uses_maker(job):
+    """Does this voice job need the voice maker (one of your own voices)? It takes about 20 seconds to start."""
+    p = P.get(job["project"])
+    _, s = find_shot(p, job["shot"]) if p else (-1, None)
+    if not s:
+        return False
+    return bool(s.get("own_as")) if s.get("own") else voices.is_mine(line_voice(p, s))
+
+
 def wants_lips(p, s):
-    """Is this shot's clip to be filmed to its spoken line (lip sync)? When a character says it ("Spoken by") and
-    its "Lips move with the line" box is left ticked. Only LTX 2.5 can do it; the Wan models film as before."""
-    return bool(s.get("speaker")) and s.get("lips", True) is not False and bool((s.get("caption") or "").strip())
+    """Is this shot's clip to be filmed to its spoken line (lip sync)? When a character says it ("Spoken by"), or the
+    line is the shot's own recording, and its "Lips move with the line" box is left ticked. Only LTX 2.5 can do it;
+    the Wan models film as before."""
+    if s.get("lips", True) is False:
+        return False
+    return bool(s.get("own")) or (bool(s.get("speaker")) and bool((s.get("caption") or "").strip()))
 
 
 def lips_tracks(line, parts, folder, stem):
@@ -1496,10 +1547,19 @@ def lips_tracks(line, parts, folder, stem):
 
 
 def narration_todo(p, again=False):
-    """The shots whose narration line still has to be read aloud: never read, or changed since (or all of them)."""
-    return [s for s in p["shots"] if (s.get("caption") or "").strip()
-            and (again or not s.get("voice") or s.get("voice_print") != voice_print(p, s))
-            and not pending(p["id"], s["id"], "voice")]
+    """The shots whose spoken line still has to be made: a narration line never read aloud or changed since, and a
+    recording of your own still to be turned into the voice chosen for it (or all of them, again). A shot with your
+    own recording is never read aloud: the recording is its line."""
+    todo = []
+    for s in p["shots"]:
+        if pending(p["id"], s["id"], "voice"):
+            continue
+        if s.get("own"):
+            if s.get("own_as") and (again or own_stale(s)):
+                todo.append(s)
+        elif (s.get("caption") or "").strip() and (again or not s.get("voice") or s.get("voice_print") != voice_print(p, s)):
+            todo.append(s)
+    return todo
 
 
 def queue_narration(pid, again=False):
@@ -1732,7 +1792,8 @@ def lips_sentence(p, s):
     named = {"who": s.get("who"), "text": f"{s.get('motion') or ''} {s.get('text') or ''}"}
     cast = shot_cast(p, named)
     who = cast[0]["name"].strip() if cast else "The person in the picture"
-    return f'{who} speaks, saying: "{" ".join((s.get("caption") or "").split())}"'
+    words = " ".join((s.get("caption") or "").split())
+    return f'{who} speaks, saying: "{words}"' if words else f"{who} speaks."   # (a recording of your own may have no words written)
 
 
 def shot_seed(p, s, key):
@@ -2220,21 +2281,29 @@ def run_sfx_job(job):
 
 
 def run_voice_job(job):
-    """Read one shot's narration line aloud in the project's voice, on this computer."""
+    """Make one shot's spoken line on this computer: its narration line read aloud in the project's voice (or in the
+    voice of whoever says it, which may be one of your own), or the shot's own recording turned into one of yours."""
     with LOCK:
         p = P[job["project"]]
         _, s = find_shot(p, job["shot"])
         if s is None:
             raise JobFailed("The shot was deleted while this was being made.")
+        own = bool(s.get("own"))
         words = " ".join((s.get("caption") or "").split())
         want = line_voice(p, s)
         spoken_by = s.get("speaker") or ""
         mdir = media_dir(p["id"])
         mdir.mkdir(parents=True, exist_ok=True)
         name = f"{s['id']}_voice_{len(s.get('voices', [])) + 1}.wav"
+    if own:
+        return run_own_job(job)
     if not words:
         raise JobFailed("Write this shot's narration line first.")
     job["stage"] = "Reading the line aloud"
+    if voices.is_mine(want):
+        if not voices.voice_info(want):
+            raise JobFailed("The voice this line is set to was removed. Choose another voice for it.")
+        job["stage"] = f"Reading the line aloud in {voices.name_of(want)}"
     ensure_ollama()
     st = voices.state(block=True)
     if not st["ready"]:
@@ -2257,6 +2326,40 @@ def run_voice_job(job):
         s["voice"] = name
         s["voice_print"] = voice_print_of(want or line_voice(p, s), words)   # what this reading was made from
         s["voice_seconds"] = round(length, 2)
+        save_project(p)
+
+
+def run_own_job(job):
+    """Turn a shot's own recording into the voice chosen for it (the voice maker, voices.convert). The timing of
+    the recording is kept, so a clip filmed to the recording fits the new voice as well."""
+    with LOCK:
+        p = P[job["project"]]
+        _, s = find_shot(p, job["shot"])
+        if s is None:
+            raise JobFailed("The shot was deleted while this was being made.")
+        own, target = s.get("own"), s.get("own_as") or ""
+        mdir = media_dir(p["id"])
+        name = f"{s['id']}_ownvoice_{len(s.get('own_voices', [])) + 1}.wav"
+    if not (mdir / own).exists():
+        raise JobFailed("Your recording of this shot's line is missing. Record it again.")
+    if not target:
+        return  # it is played as it was recorded: there is nothing to make
+    info = voices.voice_info(target)
+    if not info:
+        raise JobFailed("The voice your recording is to be turned into was removed. Choose another for it.")
+    job["stage"] = f"Turning your line into {info['name']}"
+    try:
+        length = voices.convert(mdir / own, target, mdir / name)
+    except ValueError as e:
+        raise JobFailed(str(e))
+    with LOCK:
+        p = P.get(job["project"])
+        _, s = find_shot(p, job["shot"]) if p else (-1, None)
+        if s is None:
+            (mdir / name).unlink(missing_ok=True)
+            raise JobFailed("The shot was deleted while this was being made.")
+        s.setdefault("own_voices", []).append(name)
+        s["own_voice"], s["own_voice_for"], s["own_voice_seconds"] = name, [own, target], round(length, 2)
         save_project(p)
 
 
@@ -2340,16 +2443,19 @@ def run_job(job):
                 with LOCK:
                     p = P[job["project"]]
                     _, s = find_shot(p, job["shot"])
-                    fresh = bool(s and s.get("voice") and (mdir / s["voice"]).exists()
+                    # your own recording is filmed to as it is: turned into one of your voices it keeps its timing
+                    own = s.get("own") if s and s.get("own") and (mdir / s["own"]).exists() else None
+                    fresh = bool(own or s and s.get("voice") and (mdir / s["voice"]).exists()
                                  and s.get("voice_print") == voice_print(p, s))
                 if not fresh:
                     run_voice_job(job)
                     job.pop("stage", None)
+                    voices.rest()  # a line read in one of your voices: the voice maker makes room for the video model
                 with LOCK:
                     _, s = find_shot(P[job["project"]], job["shot"])
                     if s is None:
                         raise JobFailed("The shot was deleted while this was being made.")
-                    job["lips_voice"] = s["voice"]
+                    job["lips_voice"] = own or s["voice"]
                 lines = lips_tracks(mdir / job["lips_voice"], parts, input_dir, f"storyboard_{job['id']}")
                 leftovers += [input_dir / x for x in lines]
             made = []
@@ -2424,6 +2530,10 @@ def worker():
                 save_state()
             log("start", job["id"], job_label(job))
             try:
+                # the voice maker, if it is up, gives its memory back before a job that loads a model (putting the
+                # movie together loads none, so a line made again right after stays quick)
+                if job["kind"] not in ("voice", "movie"):
+                    voices.rest()
                 with HEAVY:
                     run_job(job)
                 with LOCK:
@@ -2576,9 +2686,10 @@ def state_view():
             "narrator": voices.state(),
             # words on the movie: can they be drawn here, and the looks, sizes and places to choose from
             "captions": captions.state(),
-            "narration": {p["id"]: {"lines": sum(1 for s in p["shots"] if (s.get("caption") or "").strip()),
-                                    "read": sum(1 for s in p["shots"] if (s.get("caption") or "").strip() and s.get("voice")
-                                                and s.get("voice_print") == voice_print(p, s))}
+            "narration": {p["id"]: {"lines": sum(1 for s in p["shots"] if (s.get("caption") or "").strip() and not s.get("own")),
+                                    "read": sum(1 for s in p["shots"] if (s.get("caption") or "").strip() and not s.get("own")
+                                                and s.get("voice") and s.get("voice_print") == voice_print(p, s)),
+                                    "own": sum(1 for s in p["shots"] if s.get("own"))}   # lines in your own recordings
                           for p in P.values()},
             "music_stale": {p["id"]: True for p in P.values()
                             if (p.get("music") or {}).get("current") == "piece" and p["music"].get("print")
@@ -2654,13 +2765,14 @@ def export_movie(pid):
         sounds = dict(p.get("sounds") or {})
         sfx = [mdir / s["sfx"] if sounds.get("on") and s.get("sfx") and (mdir / s["sfx"]).exists() else None for s in used]
         narrator = dict(p.get("narrator") or {})
-        said = [mdir / s["voice"] if narrator.get("on") and s.get("voice") and (s.get("caption") or "").strip()
-                and (mdir / s["voice"]).exists() else None for s in used]
+        # what is said over each shot, and how long: its own recording, or its line read aloud (heard)
+        spoken_lines = [heard(p, s, mdir) for s in used]
+        said = [f for f, _ in spoken_lines]
         # a line whose clip was filmed to it (lip sync) starts exactly where the mouth expects it
         pinned = [bool(v) and s.get("lips_video") == s.get("video") for s, v in zip(used, said)]
         caps, shape = captions.settings(p), p.get("shape", "wide")
         lines = [{"caption": s.get("caption") or "", "title": s.get("title") or "",
-                  "voice": (float(s.get("voice_seconds") or 0) or None) if v else None} for s, v in zip(used, said)]
+                  "voice": (float(sec or 0) or None) if v else None} for s, (v, sec) in zip(used, spoken_lines)]
     if not clips:
         raise ValueError("There are no finished videos to join yet.")
     out_dir = PROJECTS / pid / "exports"
@@ -2900,6 +3012,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(None, raw=body)
         if path == "/api/voice/sample":  # one sentence in a voice, to listen to before choosing it
             return self.voice_sample(parse_qs(urlparse(self.path).query).get("voice", [""])[0])
+        m = re.match(r"^/api/voices/(v[0-9a-f]{8})/sample\.wav$", path)
+        if m:  # the recording one of your own voices was made from
+            return self.voice_sample(voices.MINE_TAG + m.group(1))
         m = re.match(r"^/api/project/([A-Za-z0-9]+)/shot/([A-Za-z0-9]+)/(words|start)\.jpg$", path)
         if m and m.group(1) in P:
             return self.shot_picture(*m.groups())
@@ -2910,6 +3025,11 @@ class Handler(BaseHTTPRequestHandler):
         self.fail("Not found", 404)
 
     def voice_sample(self, voice):
+        if voices.is_mine(voice):  # one of your own voices: the recording it was made from (nothing is made to listen)
+            f = voices.sample_file(voice)
+            if not f or not f.exists():
+                return self.fail("That voice of yours is not on this computer.", 404)
+            return self.send_file(f)
         st = voices.state(block=True)
         if not st["ready"] or voice not in st["voices"]:
             return self.fail(st["why"] or "That voice is not on this computer.", 404)
@@ -2977,6 +3097,11 @@ class Handler(BaseHTTPRequestHandler):
             m = re.match(r"^/api/project/([A-Za-z0-9]+)/cast/([A-Za-z0-9]+)/picture$", path)
             if m:
                 return self.send_json(self.cast_picture(m.group(1), m.group(2), raw))
+            m = re.match(r"^/api/project/([A-Za-z0-9]+)/shot/([A-Za-z0-9]+)/own$", path)
+            if m:
+                return self.send_json(self.own_line(m.group(1), m.group(2), raw))
+            if path == "/api/voices/make":
+                return self.send_json(self.make_voice(raw))
             body = json.loads(raw.decode() or "{}") if raw else {}
             self.send_json(self.route(path, body))
         except (ValueError, KeyError) as e:
@@ -3000,6 +3125,68 @@ class Handler(BaseHTTPRequestHandler):
             p["soundtrack_name"] = Path(unquote(self.headers.get("X-Filename"))).name[:80]
             save_project(p)
         return {"ok": True}
+
+    def upload_name(self):
+        """The name of a file sent from the page ("" for a recording made on the page), and an ending to keep it under."""
+        name = "" if self.headers.get("X-Recorded") == "1" else Path(unquote(self.headers.get("X-Filename") or "")).name[:80]
+        ext = Path(unquote(self.headers.get("X-Filename") or "")).suffix.lower()
+        return name, ext if re.match(r"^\.[a-z0-9]{1,5}$", ext) else ".audio"
+
+    def own_line(self, pid, sid, raw):
+        """A shot's spoken line in your own recording: recorded on the page, or a sound file dropped on the shot. The
+        movie plays it as it is (or turned into one of your voices), and lip sync films the mouth to it."""
+        name, ext = self.upload_name()
+        if not raw:
+            raise ValueError("That recording was empty.")
+        if len(raw) > 200_000_000:
+            raise ValueError("That file is too big (over 200 MB). A spoken line needs only a few seconds.")
+        with LOCK:
+            p = P.get(pid)
+            _, s = find_shot(p, sid) if p else (-1, None)
+            if s is None:
+                raise ValueError("That shot no longer exists.")
+            mdir = media_dir(pid)
+            mdir.mkdir(parents=True, exist_ok=True)
+            out = mdir / f"{sid}_own_{len(s.get('owns', [])) + 1}_{new_id('r')[-4:]}.wav"
+        tmp = DATA / f"_upload_{new_id('u')}{ext}"
+        try:
+            tmp.write_bytes(raw)
+            seconds = voices.prepare(tmp, out, longest=OWN_MAX)
+        finally:
+            tmp.unlink(missing_ok=True)
+        with LOCK:
+            p = P.get(pid)
+            _, s = find_shot(p, sid) if p else (-1, None)
+            if s is None:
+                out.unlink(missing_ok=True)
+                raise ValueError("That shot no longer exists.")
+            s.setdefault("owns", []).append(out.name)
+            s.update(own=out.name, own_seconds=round(seconds, 2), own_from=name)
+            queued = 0
+            if s.get("own_as") and voices.maker_state()["ready"] and not pending(pid, sid, "voice"):
+                add_job(pid, sid, "voice")  # turned into the voice chosen for it, as the last one was
+                queued = 1
+            requeue_movie(pid)
+            save_project(p)
+            save_state()
+        return {"ok": True, "seconds": round(seconds, 2), "added": queued}
+
+    def make_voice(self, raw):
+        """One of your own voices, made from 10 to 30 seconds of someone speaking (yourself, or someone who said yes)."""
+        if self.headers.get("X-Consent") != "yes":
+            raise ValueError("Tick the box first: a voice may only be made from your own voice, or from the voice "
+                             "of someone who said yes.")
+        name, ext = self.upload_name()
+        if not raw:
+            raise ValueError("That recording was empty.")
+        if len(raw) > 200_000_000:
+            raise ValueError("That file is too big (over 200 MB). Ten to thirty seconds of voice is enough.")
+        tmp = DATA / f"_upload_{new_id('u')}{ext}"
+        try:
+            tmp.write_bytes(raw)
+            return voices.make_voice(unquote(self.headers.get("X-Voice-Name") or ""), tmp, origin=name)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def cast_picture(self, pid, cid, raw):
         """Use the person's own picture as a character's reference picture."""
@@ -3046,6 +3233,17 @@ class Handler(BaseHTTPRequestHandler):
                     st["text_model"] = str(b["text_model"])[:200]
                 save_state()
                 return {"ok": True}
+
+            if what == "voices" and len(parts) >= 3:  # one of your own voices: rename it, pick its reader, put it away
+                voice = voices.MINE_TAG + parts[2]
+                if not voices.voice_info(voice):
+                    raise ValueError("That voice of yours is not on this computer.")
+                if parts[3:] == ["remove"]:
+                    voices.remove_voice(voice)
+                    return {"ok": True}
+                if parts[3:]:
+                    raise ValueError("Unknown request")
+                return voices.change_voice(voice, name=b.get("name"), reader=b.get("reader"))
 
             if what == "idea":  # prompt to movie: make a project and let the writing model fill it in
                 idea = str(b.get("idea") or "").strip()[:4000]
@@ -3118,6 +3316,7 @@ class Handler(BaseHTTPRequestHandler):
                         if "on" in b["narrator"]:
                             nar["on"] = bool(b["narrator"]["on"])
                         if "voice" in b["narrator"]:
+                            check_voice_choice(clean(b["narrator"]["voice"], 60))
                             nar["voice"] = clean(b["narrator"]["voice"], 60)
                         if b["narrator"].get("music") in VOICE_DIPS:
                             nar["music"] = b["narrator"]["music"]
@@ -3232,13 +3431,18 @@ class Handler(BaseHTTPRequestHandler):
                     save_state()
                     return {"added": n}
                 if rest == ["narrator", "make"]:  # read the narration lines aloud now ({"again": true} = every line anew)
-                    st = voices.state(block=True)
-                    if not st["ready"]:
-                        raise ValueError(st["why"])
-                    if not any((s.get("caption") or "").strip() for s in p["shots"]):
+                    if not any((s.get("caption") or "").strip() or s.get("own") for s in p["shots"]):
                         raise ValueError("There is nothing to read yet. Write a narration line for at least one shot.")
+                    todo = narration_todo(p, again=bool(b.get("again")))
+                    st = voices.state(block=True)
+                    if any(not s.get("own") for s in todo) and not st["ready"]:
+                        raise ValueError(st["why"])
+                    if any(s.get("own") or voices.is_mine(line_voice(p, s)) for s in todo) and not st["maker"]["ready"]:
+                        raise ValueError(st["maker"]["why"])
                     p.setdefault("narrator", {"on": False, "voice": "", "music": "medium"})["on"] = True
-                    n = queue_narration(pid, again=bool(b.get("again")))
+                    for s in todo:
+                        add_job(pid, s["id"], "voice")
+                    n = len(todo)
                     if not n:
                         raise ValueError("Every narration line has been read aloud already.")
                     requeue_movie(pid)
@@ -3272,9 +3476,21 @@ class Handler(BaseHTTPRequestHandler):
                         if "sound" in b:
                             s["sound"] = str(b["sound"])[:240]
                         if "speaker" in b:  # a character's line: read in that character's voice, not the narrator's
+                            check_voice_choice(clean(b["speaker"], 60))
                             s["speaker"] = clean(b["speaker"], 60)
                         if "lips" in b:  # lip sync: with LTX 2.5 the clip is filmed to the character's line
                             s["lips"] = bool(b["lips"])
+                        if "own_as" in b:  # your own recording played as it is ("") or turned into one of your voices
+                            to = clean(b["own_as"], 60)
+                            if to and not voices.is_mine(to):
+                                raise ValueError("That voice of yours is not on this computer.")
+                            check_voice_choice(to)
+                            s["own_as"] = to
+                            if own_stale(s) and not pending(pid, s["id"], "voice"):
+                                add_job(pid, s["id"], "voice")
+                            if s.get("own"):
+                                requeue_movie(pid)
+                            save_state()
                         if "title" in b:  # big words over this shot in the finished movie
                             s["title"] = str(b["title"])[:300]
                         if "steady" in b:  # a continued scene keeps the light it starts with
@@ -3287,6 +3503,17 @@ class Handler(BaseHTTPRequestHandler):
                         if b.get("start_from") in START_FROM:
                             s["start_from"] = b["start_from"]
                         save_project(p)
+                        return {"ok": True}
+                    if act == "own" and rest[3:] == ["remove"]:  # back to the line read aloud; the recording stays on disk
+                        for k in ("own", "own_seconds", "own_from", "own_voice", "own_voice_for", "own_voice_seconds"):
+                            s.pop(k, None)
+                        S["jobs"] = [j for j in S["jobs"] if not (j["project"] == pid and j["shot"] == s["id"]
+                                                                   and j["kind"] == "voice" and j["status"] == "waiting")]
+                        if (p.get("narrator") or {}).get("on") and voices.state()["ready"] and s in narration_todo(p):
+                            add_job(pid, s["id"], "voice")
+                        requeue_movie(pid)
+                        save_project(p)
+                        save_state()
                         return {"ok": True}
                     if act == "continue":  # a new shot right after this one that carries the scene on from its last frame
                         if p.get("writing"):
@@ -3335,14 +3562,23 @@ class Handler(BaseHTTPRequestHandler):
                             return {"added": 1}
                         if b.get("what") == "voice":  # this one shot's narration line read aloud (again)
                             st = voices.state(block=True)
-                            if not st["ready"]:
-                                raise ValueError(st["why"])
-                            if not (s.get("caption") or "").strip():
-                                raise ValueError("Write this shot's narration line first.")
+                            if s.get("own"):  # your own recording: turned into the voice chosen for it (again)
+                                if not s.get("own_as"):
+                                    raise ValueError("This shot plays your own recording as it is. Choose one of your "
+                                                     "voices for it, or take the recording away to have the line read aloud.")
+                                if not st["maker"]["ready"]:
+                                    raise ValueError(st["maker"]["why"])
+                            else:
+                                if not st["ready"]:
+                                    raise ValueError(st["why"])
+                                if not (s.get("caption") or "").strip():
+                                    raise ValueError("Write this shot's narration line first.")
+                                if voices.is_mine(line_voice(p, s)) and not st["maker"]["ready"]:
+                                    raise ValueError(st["maker"]["why"])
                             if pending(pid, s["id"], "voice"):
                                 raise ValueError("This line is already in the queue.")
                             add_job(pid, s["id"], "voice")
-                            if (p.get("narrator") or {}).get("on"):
+                            if (p.get("narrator") or {}).get("on") or s.get("own"):
                                 requeue_movie(pid)
                             save_state()
                             return {"added": 1}
@@ -3443,6 +3679,7 @@ def main():
         pass
     finally:
         models.shutdown()  # stop any download in progress (it resumes next time)
+        voices.rest()      # and the voice maker, if it is up
         for key in ("awake_proc", "comfy_proc", "ollama_proc"):
             models.stop_process(RUNTIME.get(key), None)
 

@@ -33,6 +33,16 @@ to the video model as the clip's sound, so the mouth of the character who says i
 movie is put together, the line plays exactly where the mouth expects it. A box next to the voice switches this
 off for a shot whose speaker is off screen.
 
+**Your own voices.** Any shot's line can be your own recording: press "Record the line yourself" under it and
+say it into the microphone, or drop a sound file on the shot. The movie plays it as you said it, the narrator
+never reads over it, and with LTX 2.5 the lips move with it as with any other line. To make a voice of your
+own, open "Your voices…" in a movie's Narrator box, record 10 to 30 seconds of someone talking and give it a
+name. It joins the voices in the "Spoken by" list: a typed line spoken by it is first read by the narrator voice
+nearest its pitch and then turned into it, and a line you recorded can be turned into it as well, keeping your
+timing. Make voices only of yourself, or of someone who has said yes; the page says so where a voice is made.
+The voice maker is an extra kit on the Models page (Seed-VC, 2.2 GB, Apple silicon Macs); your own recordings
+work without it.
+
 ![Two character pictures and two shots drawn from them](docs/character-pictures.png)
 
 **Music.** A music studio (it began as an app of its own, LilyKeys): a playable piano, a score editor that
@@ -94,7 +104,7 @@ prompt reader as the usual Wan model. All of it is Apache 2.0.
 - About 65 GB of free disk space. A complete install measured 55 GB: 43 GB for the picture and video models,
   7 GB for the writing model and 5 GB for the engine and its tools. The rest is room to work. The extra kits
   are not counted in that: songs with singing is 10 GB more, the sounds of each shot 3.5 GB, the recorded drums
-  0.2 GB, the narrator's voices 0.1 GB.
+  0.2 GB, the narrator's voices 0.1 GB, the voice maker 2.2 GB to download and about 3.1 GB on disk.
 - For music: a [Claude Code](https://claude.com/claude-code) sign-in (Claude composes) and Chrome, Chromium,
   Edge or Brave (one of them plays the score into an audio file, out of sight). Everything else works without them.
 
@@ -161,7 +171,7 @@ awake, starting the engine (on the processor), downloading a model file from Hug
 page, and stopping a download. Last, `Start Storyboard.bat` starts the app.
 
 What is not checked: drawing pictures, filming clips, finishing Fast video, songs, the sounds of the shots,
-the narrator (Ollama cannot speak on Windows yet),
+the narrator (Ollama cannot speak on Windows yet), the voice maker (Apple silicon Macs only, so far),
 writing a script, composing music (it needs your Claude sign-in), and how long anything takes.
 
 ## How long things take
@@ -180,6 +190,8 @@ Measured on a Mac mini (M4, 24 GB), at 832x480 for video:
 | A song with singing for a one-minute movie | about 2 and a half minutes |
 | The sounds of the shots of a one-minute movie | about a minute and a half |
 | Reading a movie's narration lines aloud | seconds |
+| A three-second line in a voice of your own | about 20 seconds |
+| Installing the voice maker (2.2 GB) | about 2 minutes on a fast connection |
 | Joining the movie | seconds |
 
 A 30-second movie (six 5-second shots) is about an hour and a half of work for the Mac, which is what Night
@@ -196,6 +208,10 @@ mode is for.
 - **Instrument sounds.** The sampled instruments (about 310 MB for all 128) come from `gleitz.github.io`,
   as a kit. Claude is only offered the instruments that are on your computer. The recorded drums (136 MB) come
   from two repositories on GitHub, also as a kit.
+- **The voice maker.** Its kit downloads, when you press its button: a Python of its own (python-build-standalone,
+  through uv), Seed-VC's program from GitHub (64 files of one fixed version, each checked against GitHub's list),
+  the Python packages it needs from pypi.org (each at a fixed version), and four models from Hugging Face (each at
+  a fixed revision). After that it works offline: your recordings and your voices never leave the computer.
 
 A song with singing and the sounds of each shot are made entirely on your computer: the words and the
 descriptions are written by the local writing model, and nothing about them is sent anywhere. The narrator
@@ -212,7 +228,9 @@ run code, so do not expose it to a network.
 | `storyboard/index.html` | The Movies page. |
 | `storyboard/music.py`, `storyboard/music/` | The Music section: engraving, composing, the gallery, audio files, and the studio pages. |
 | `storyboard/percussion.py` | The recorded drums: fetches the recordings and cuts them into the sounds the studio plays. |
-| `storyboard/voices.py` | The narrator and the characters' voices: asks the voice model for a spoken line, evens out its loudness, and lays the lines on one track (a line a clip was filmed to starts exactly where the mouth expects it). |
+| `storyboard/voices.py` | The narrator and the characters' voices: asks the voice model for a spoken line, evens out its loudness, and lays the lines on one track (a line a clip was filmed to starts exactly where the mouth expects it). Also your own recordings and your own voices, and the conversation with the voice maker. |
+| `storyboard/voice_engine.py` | The voice maker's own program: it runs in the voice maker's Python, not the app's, and turns a line into one of your voices with Seed-VC. It also lists exactly what the voice maker's kit installs. |
+| `voice-engine/` | The voice maker once its kit is installed: its Python, Seed-VC and its models. Not in the repository. Your voices themselves are kept in `storyboard/data/voices/mine`. |
 | `storyboard/captions.py` | Words on the movie: draws captions and titles, times them to the shots and the narrator, and writes the .srt file. |
 | `storyboard/scenes.py` | Carrying a scene on from one shot into the next: drops the doubled frame at the join and keeps the light steady. |
 | `storyboard/models.py`, `storyboard/models.html` | The Models section: kits, the downloader, and which file each job uses. |
@@ -262,6 +280,23 @@ to `pip install` for the app itself.
   then, the two are heard together instead of the new one waiting. A line read again after its clip was filmed
   no longer fits the mouth, and the shot says so. The Wan models cannot listen to a line, so with them a shot is
   filmed as before.
+- Your own voices are new. A line you record, or a sound file you drop on a shot, is tidied like every line read
+  aloud (the rumble under 60 Hz taken out, the silence cut off both ends, brought to the same loudness) and kept
+  up to a minute long. A voice is made from 10 to 30 seconds of speech. The voice maker is Seed-VC run the way
+  the Toon House app runs it: its speech model, 25 steps, half precision, on the Mac's graphics. It keeps the
+  timing of what it is given, so a line you recorded and then turned into one of your voices still fits a clip
+  filmed to it. A typed line in one of your voices is read first by a narrator voice and then turned; the
+  narrator voice nearest the pitch of yours is chosen for you, and Your voices… lets you choose another. On a
+  Mac with 24 GB a three-second line took 16 seconds, 20 with the voice maker starting (the very first line
+  after installing, 32). It uses about 4 GB of memory while it works, and steps aside, its memory handed back,
+  before any picture, video or music job and after a minute with nothing to do. Installing it took two minutes
+  on a fast connection.
+  Each turning comes out a little different: Again on the shot makes another take. In a test on a close-up, a
+  recorded line ("Hello there. This is my own line, in my own voice.") was filmed with LTX 2.5 in 14 minutes:
+  the lips opened on the words, closed for the m of each "my" and in the two pauses, about a quarter of a second
+  early as with any line, and the same line turned into a voice of yours kept both pauses within a hundredth of
+  a second, so it fits the clip. How the voices sound was checked by measurement (length, loudness, pitch), not
+  by ear.
 - Every clip and every finished movie has the video model in its file name (for example
   `Pip_LTX-2.5_20261203_101500.mp4`). A movie whose clips were filmed by different models is brought to one size
   when it is joined.
@@ -287,6 +322,10 @@ its own terms:
 
 - [ComfyUI](https://github.com/comfyanonymous/ComfyUI) (GPL-3.0) is the picture and video engine. Setup
   downloads it; it is not part of this repository.
+- [Seed-VC](https://github.com/Plachtaa/seed-vc) by Plachtaa (GPL-3.0) is the voice maker. Its kit installs it as
+  a program of its own in `voice-engine/`, with a Python of its own; the app only sends it sound files and gets
+  sound files back. It is not part of this repository. Its speech model is under GPL-3.0 too, and it uses Whisper
+  small (OpenAI, Apache 2.0), BigVGAN (NVIDIA, MIT) and CAM++ (FunASR, Apache 2.0).
 - The models are downloaded by you from their publishers on Hugging Face and are under their own licences.
   Read them before you use what you make commercially. In particular, the Qwen-Image 2.1 files are published
   under a research licence.

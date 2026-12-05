@@ -12,8 +12,9 @@ LilyPond engraves a score and writes down its dynamics; a hidden browser turns t
 ffmpeg joins two test clips into a movie through the app's own queue; a caption and a title are drawn onto
 that movie and a .srt file is written beside it; a scene is carried on from a clip's last frame (the new shot,
 the frame it starts from, and the finishing of a continued clip: first frame dropped, light kept steady); a
-picture of your own becomes a character picture; the Models page reads this computer's drives; a second copy of
-the app steps aside; the keep-awake helper runs. With --engine the app also starts the picture and video engine
+picture of your own becomes a character picture; a line of your own (a sound file) is heard in the movie; a voice
+is made from a recording, and not without a yes; without the voice maker the page says so plainly; the Models page
+reads this computer's drives; a second copy of the app steps aside; the keep-awake helper runs. With --engine the app also starts the picture and video engine
 (on the processor, which is enough to see that it starts) and the engine is asked for the app's own add-on.
 
 More options are there for GitHub's machines, which are thrown away after each run:
@@ -32,6 +33,7 @@ Without --download nothing is left behind (--keep keeps the data folder, to look
 import json
 import os
 import platform
+import re
 import shutil
 import socket
 import subprocess
@@ -186,7 +188,8 @@ def main():
     import models
     port = free_port()
     env = dict(os.environ, STORYBOARD_DATA=str(data), STORYBOARD_PORT=str(port), STORYBOARD_NO_BROWSER="1",
-               MUSIC_NO_FETCH="1", PYTHONUTF8="1")
+               MUSIC_NO_FETCH="1", PYTHONUTF8="1",
+               STORYBOARD_VOICE_ENGINE=str(data / "no-voice-maker"))   # as on a computer without the voice maker
     if ENGINE:  # the app starts an engine of its own, on the processor: enough to see that it starts
         env.update(COMFY_URL=f"http://127.0.0.1:{free_port()}", COMFY_EXTRA_ARGS="--cpu")
     web, app, out = Web(port), None, None
@@ -422,6 +425,88 @@ def main():
             head = (data / "projects" / pid / "media" / c["ref"]).read_bytes()[:8]
             assert head == b"\x89PNG\r\n\x1a\n", "the picture was not turned into a PNG"
             return c["ref"]
+
+        def movie_again(before, what):
+            """Wait for the movie to be put together again after a change; return the project."""
+            deadline = time.time() + 120
+            while True:
+                p = web.project(pid)
+                jobs = [j for j in web.get("/api/state")["jobs"] if j.get("project") == pid]
+                failed = [j for j in jobs if j.get("status") == "failed"]
+                if failed:
+                    raise RuntimeError("the job failed: " + str(failed[-1].get("error")))
+                if p.get("movie") != before and not any(j.get("status") in ("waiting", "running") for j in jobs):
+                    return p
+                if time.time() > deadline:
+                    raise RuntimeError(f"no movie {what} within 2 minutes")
+                time.sleep(1)
+
+        @check("a line of your own is heard in the movie, as it was recorded")
+        def _():
+            line = data / "line.wav"   # a stand-in for a recorded line: 1.2 seconds of a steady tone
+            ffmpeg("-f", "lavfi", "-i", "sine=frequency=180:duration=1.2", "-af", "volume=0.3", "-ar", "48000", str(line))
+            before = web.project(pid).get("movie")
+            second = web.project(pid)["shots"][1]["id"]
+            r = web.post(f"/api/project/{pid}/shot/{second}/own", data=line.read_bytes(),
+                         headers={"Content-Type": "application/octet-stream", "X-Filename": "line.wav"})
+            assert 1.0 < r["seconds"] < 1.5, f"the line is {r['seconds']} seconds long (1.2 expected)"
+            s = web.project(pid)["shots"][1]
+            assert s.get("own") and (data / "projects" / pid / "media" / s["own"]).read_bytes()[:4] == b"RIFF", str(s)
+            p = movie_again(before, "with the line")
+            movie = data / "projects" / pid / "exports" / p["movie"]
+            # the movie's loudest moment: the line (no music, no sounds of the shots, no narrator in this project)
+            r2 = subprocess.run([shutil.which("ffmpeg"), "-v", "info", "-i", str(movie), "-map", "0:a:0", "-af", "volumedetect",
+                                 "-f", "null", "-"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            peak = re.search(r"max_volume: (-?[\d.]+) dB", r2.stderr)
+            assert peak, "the movie has no sound: the line is not in it"
+            assert float(peak.group(1)) > -30, f"the movie's sound peaks at {peak.group(1)} dB: the line is missing or too quiet"
+            return f"{r['seconds']:.2f} seconds, the movie's sound peaks at {peak.group(1)} dB"
+
+        voice = {}
+
+        @check("a voice is made from a recording of your own, and not without a yes")
+        def _():
+            sample = data / "sample.wav"   # a stand-in for 12 seconds of someone talking: a tone at 150 Hz
+            ffmpeg("-f", "lavfi", "-i", "sine=frequency=150:duration=12", "-af", "volume=2", "-ar", "44100", str(sample))
+            body = sample.read_bytes()
+            head = {"Content-Type": "application/octet-stream", "X-Filename": "sample.wav", "X-Voice-Name": "Check%20voice"}
+            try:
+                web.post("/api/voices/make", data=body, headers=head)
+                raise AssertionError("a voice was made without the yes")
+            except RuntimeError as e:
+                assert "HTTP 400" in str(e), str(e)
+            v = web.post("/api/voices/make", data=body, headers={**head, "X-Consent": "yes"})
+            assert v["id"].startswith("mine:") and v["name"] == "Check voice", str(v)
+            assert 11 < v["seconds"] <= 12.5, f"{v['seconds']} seconds of it were kept (12 expected)"
+            assert v["pitch"] and abs(v["pitch"] - 150) < 8, f"its pitch was measured as {v['pitch']} Hz (150 expected)"
+            wav, _ctype = web.get(f"/api/voices/{v['id'][5:]}/sample.wav", raw=True)
+            assert wav[:4] == b"RIFF", "the recording it was made from is not served"
+            assert any(x["id"] == v["id"] for x in web.get("/api/state")["narrator"]["mine"]), "it is not in the list"
+            voice.update(v)
+            return f"{v['name']}: {v['seconds']} s at {v['pitch']} Hz, read first by {v['reader']}"
+
+        @check("without the voice maker, the page says so plainly")
+        def _():
+            maker = web.get("/api/state")["narrator"]["maker"]
+            assert not maker["ready"] and "voice maker" in maker["why"], str(maker)
+            kit = next(k for k in web.get("/models/api/status")["kits"] if k["id"] == "maker")
+            assert kit["state"] != "ready", kit["state"]
+            if not kit["supported"]:   # where it cannot run (Windows, Intel Macs, Linux), its download button says so
+                try:
+                    web.post("/models/api/kit/download", {"id": "maker"})
+                    raise AssertionError("the voice maker's download started where it cannot run")
+                except RuntimeError as e:
+                    assert "Apple silicon" in str(e), str(e)
+            if voice:   # a recording cannot be set to be turned into a voice of yours
+                second = web.project(pid)["shots"][1]["id"]
+                try:
+                    web.post(f"/api/project/{pid}/shot/{second}", {"own_as": voice["id"]})
+                    raise AssertionError("a recording was set to be turned into a voice without the voice maker")
+                except RuntimeError as e:
+                    assert "voice maker" in str(e), str(e)
+                web.post(f"/api/voices/{voice['id'][5:]}/remove")
+                assert not web.get("/api/state")["narrator"]["mine"], "the voice was not put away"
+            return maker["why"]
 
         @check("a second copy of the app steps aside instead of sharing the port")
         def _():

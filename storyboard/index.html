@@ -124,6 +124,7 @@
   .cacts .ver button { padding: 1px 7px; }
   .cacts .bad { color: var(--bad); }
   .chk { display: flex; gap: 7px; align-items: center; font-size: 13.5px; margin: 2px 0 10px; cursor: pointer; }
+  .chk[hidden] { display: none; }
   .phead .extra { margin-top: 10px; font-size: 13.5px; display: flex; gap: 6px 18px; flex-wrap: wrap; align-items: center; }
   .musicbox { border-top: 1px dashed #e8dfb8; padding-top: 12px; }
   .musicbox .mname { font: 16px var(--hand); margin-bottom: 4px; }
@@ -169,6 +170,11 @@
   .chip { border-radius: 999px; padding: 5px 13px; font-size: 13.5px; font-weight: 500; }
   .chip.on { background: var(--ink); color: #fff; border-color: var(--ink); }
   #big { width: auto; max-width: calc(100vw - 24px); background: #000; border-color: #000; }
+  button.recording { background: var(--bad); color: #fff; border-color: var(--bad); }
+  .consent { background: #fff6d6; border: 1px solid #ecd58a; border-radius: 10px; padding: 8px 11px; font-size: 13.5px; margin: 0 0 12px; }
+  #vlist .vrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); }
+  #vlist .vrow input[type=text] { width: 150px; }
+  #vlist .vrow audio { height: 30px; max-width: 200px; }
   #big img { display: block; max-width: calc(100vw - 30px); max-height: calc(100vh - 60px); }
   #toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 12px;
     font-size: 14px; max-width: min(560px, calc(100vw - 24px)); display: none; z-index: 20; box-shadow: 0 10px 30px -10px rgba(0,0,0,.5); }
@@ -212,6 +218,23 @@
   </div>
 </form></dialog>
 <dialog id="big"><img alt=""></dialog>
+<dialog id="voicesdlg"><div class="dlg">
+  <h2>Your voices</h2>
+  <p class="dim" style="margin:-6px 0 10px">Record 10 to 30 seconds of a voice and save it under a name. A shot's typed line can then be spoken in it (choose it under “Spoken by”), and a line you record yourself can be turned into it. Everything happens on this computer; nothing is sent online.</p>
+  <p class="consent"><b>Only your own voice, or the voice of someone who has said yes.</b> Never make a voice of a person who has not agreed to it.</p>
+  <div id="vmaker" class="note bad"></div>
+  <div id="vlist"></div>
+  <label class="lbl" for="vname" style="margin-top:12px">A new voice: what is it called?</label>
+  <input type="text" id="vname" maxlength="40" placeholder="Grandpa Joe" style="width:100%;margin-bottom:8px" autofocus>
+  <label class="chk"><input type="checkbox" id="vconsent"> This is my own voice, or the person whose voice it is said yes.</label>
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <button class="small" id="vrec" data-rec-key="voice" data-label="Record 10 to 30 seconds">Record 10 to 30 seconds</button>
+    <button class="small ghost" id="vfile">Use a sound file</button>
+    <input type="file" id="vfilein" accept="audio/*,video/*,.mp3,.m4a,.wav,.aac,.flac,.ogg,.webm,.opus,.mp4,.mov,.aif,.aiff,.caf" style="display:none">
+  </div>
+  <div class="dim" style="font-size:12.5px;margin-top:6px">Read a few sentences aloud, or talk the way the character talks. A quiet room works best.</div>
+  <div style="display:flex;justify-content:flex-end;margin-top:14px"><button type="button" id="vclose">Close</button></div>
+</div></dialog>
 <div id="toast"></div>
 
 <script>
@@ -250,6 +273,8 @@ async function api(path, body) {
   return j;
 }
 async function act(path, body = {}) { try { const r = await api(path, body); await poll(); return r; } catch (e) { return null; } }
+// A choice the app may turn down (a voice of yours needs the voice maker): on a no, the box goes back to what is saved.
+async function choose(e, path, body) { if (!(await act(path, body))) { e.target.blur(); await poll(); } }
 
 function fmtDur(s) {
   s = Math.max(0, Math.round(s));
@@ -282,6 +307,7 @@ function render() {
   const p = view.page === 'project' ? ST.projects.find(x => x.id === view.pid) : null;
   if (view.page === 'project' && !p) { view = { page: 'home', pid: null, sig: '' }; homeSig = ''; }
   if (p) renderProject(p); else renderHome();
+  if ($('#voicesdlg').open) drawVoices();
 }
 
 /* ---------- top bar ---------- */
@@ -587,8 +613,9 @@ function buildProject(p, unit) {
         h('label', { class: 'chk', style: 'margin:0' },
           h('input', { type: 'checkbox', id: 'non', checked: !!(p.narrator || {}).on, onchange: e => act(`/api/project/${p.id}`, { narrator: { on: e.target.checked } }) }),
           'Have a narrator read the narration lines aloud'),
-        h('select', { id: 'nvoice', title: 'Whose voice reads', onchange: e => act(`/api/project/${p.id}`, { narrator: { voice: e.target.value } }) }),
+        h('select', { id: 'nvoice', title: 'Whose voice reads', onchange: e => choose(e, `/api/project/${p.id}`, { narrator: { voice: e.target.value } }) }),
         h('button', { class: 'small ghost', id: 'nlisten', title: 'Hear this voice say one sentence', onclick: listenVoice }, 'Listen'),
+        h('button', { class: 'small ghost', id: 'nmine', title: 'Make a voice of your own from a recording, and see the ones you have', onclick: openVoices }, 'Your voices…'),
         h('select', { id: 'nmusic', title: 'How loud the music stays while the narrator speaks', onchange: e => act(`/api/project/${p.id}`, { narrator: { music: e.target.value } }) },
           [['quiet', 'music quiet under the voice'], ['medium', 'music medium under the voice'], ['loud', 'music loud under the voice']]
             .map(([k, l]) => h('option', { value: k, selected: k === ((p.narrator || {}).music || 'medium') }, l))),
@@ -609,7 +636,8 @@ function buildProject(p, unit) {
           if (r) toast(ST.settings.mode === 'paused' ? 'Lined up, but the queue is paused. Choose Go now or Night mode at the top.' : 'On it. The movie is put together again with the words on it.');
         } }, 'Put the words on the movie now')),
       ST.captions && h('div', { class: 'dim', id: 'chint', style: 'font-size:12.5px;margin-top:5px' }),
-      h('input', { type: 'file', id: 'musicfile', accept: 'audio/*,.mp3,.m4a,.wav,.aac,.flac,.ogg', style: 'display:none', onchange: e => uploadMusic(p.id, e.target) })));
+      h('input', { type: 'file', id: 'musicfile', accept: 'audio/*,.mp3,.m4a,.wav,.aac,.flac,.ogg', style: 'display:none', onchange: e => uploadMusic(p.id, e.target) }),
+      h('input', { type: 'file', id: 'ownfile', accept: 'audio/*,video/*,.mp3,.m4a,.wav,.aac,.flac,.ogg,.webm,.opus,.mp4,.mov,.aif,.aiff,.caf', style: 'display:none', onchange: e => uploadOwn(e.target) })));
   const shots = p.shots.map((s, i) => buildShot(p, s, i, unit));
   $('#main').replaceChildren(h('div', { id: 'proj' },
     h('a', { class: 'back', onclick: () => go('home') }, '← Home'), banner, final, head, shots,
@@ -721,12 +749,15 @@ function patchMusic(p) {
   const nrun = njobs.find(j => j.status === 'running'), nwait = njobs.filter(j => j.status === 'waiting').length, nfail = njobs.filter(j => j.status === 'failed').pop();
   const non = $('#non'); if (document.activeElement !== non) non.checked = !!na.on;
   non.disabled = !N.ready;
-  const nv = $('#nvoice');
-  if (nv.dataset.list !== N.voices.join('|')) {
-    nv.dataset.list = N.voices.join('|');
-    nv.replaceChildren(...N.voices.map(v => h('option', { value: v }, v === 'default' ? 'The model’s own voice' : v)));
+  const nv = $('#nvoice'), yours = N.mine || [];
+  const nlist = N.voices.join('|') + '#' + yours.map(v => v.id + v.name).join('|');
+  if (nv.dataset.list !== nlist) {
+    nv.dataset.list = nlist;
+    nv.replaceChildren(...N.voices.map(v => h('option', { value: v }, v === 'default' ? 'The model’s own voice' : v)),
+      ...yours.map(v => h('option', { value: v.id }, v.name + ' (your voice)')));
   }
-  setIfIdle(nv, N.voices.includes(na.voice) ? na.voice : N.voices.includes('Hugh') ? 'Hugh' : N.voices[0] || '');
+  const nids = [...N.voices, ...yours.map(v => v.id)];
+  setIfIdle(nv, nids.includes(na.voice) ? na.voice : N.voices.includes('Hugh') ? 'Hugh' : N.voices[0] || '');
   nv.disabled = $('#nlisten').disabled = !N.ready; setIfIdle($('#nmusic'), na.music || 'medium');
   $('#nmake').disabled = !N.ready || !!(nrun || nwait) || !nc.lines || nc.read >= nc.lines;
   const nhint = $('#nhint');
@@ -736,9 +767,10 @@ function patchMusic(p) {
     : nwait ? `${nwait} waiting in the queue`
     : nfail ? "Didn't work: " + (nfail.error || 'unknown problem')
     : !nc.lines ? 'Write a narration line for a shot (each shot has a Narration box) and the narrator reads it over that shot.'
-    : nc.read >= nc.lines ? `All ${plural(nc.lines, 'narration line')} are read aloud` + (na.on ? ' and laid over the movie, with the music turned down under the voice.' : '. Tick the box to hear them in the movie.')
+    : nc.read >= nc.lines ? (nc.lines === 1 ? 'The narration line is read aloud' : `All ${plural(nc.lines, 'narration line')} are read aloud`) + (na.on ? ' and laid over the movie, with the music turned down under the voice.' : `. Tick the box to hear ${nc.lines === 1 ? 'it' : 'them'} in the movie.`)
     : nc.read ? `${nc.read} of ${nc.lines} narration lines are read aloud and up to date.`
     : `${plural(nc.lines, 'narration line')} to read. The voice is made on this computer; nothing is sent online.`;
+  if (nc.own && !nrun && !nwait && !(nfail && N.ready)) nhint.textContent += ` ${nc.own} ${nc.own === 1 ? 'shot plays' : 'shots play'} your own recording.`;
   // Captions: the narration lines shown on the movie, and the titles single shots carry.
   if (ST.captions && $('#con')) {
     const ca = p.captions || {}, C = ST.captions, con = $('#con');
@@ -758,6 +790,137 @@ function patchMusic(p) {
       : 'Write a narration line for a shot, tick the box, and the line is shown on the movie while that shot plays. Any shot can also carry a title: big words over the picture.';
   }
 }
+// ---- your own recording of a shot's line ----
+function patchOwn(p, s, card) {
+  const N = ST.narrator || {}, yours = N.mine || [], maker = N.maker || {};
+  const rec = card.querySelector('[data-orec]'), file = card.querySelector('[data-ofile]'), play = card.querySelector('[data-oplay]');
+  const as = card.querySelector('[data-t="own_as"]'), again = card.querySelector('[data-oagain]'), off = card.querySelector('[data-oremove]');
+  rec.dataset.label = s.own ? 'Record again' : 'Record the line yourself'; recLabel(rec);
+  file.textContent = s.own ? 'Another sound file' : 'Use a sound file';
+  const target = yours.find(v => v.id === s.own_as);
+  const turned = !!(s.own && s.own_as && s.own_voice && JSON.stringify(s.own_voice_for || []) === JSON.stringify([s.own, s.own_as]));
+  const heard = s.own ? (turned ? s.own_voice : s.own) : '';
+  if (play.dataset.file !== heard) { play.dataset.file = heard; play.hidden = !heard; if (heard) play.src = `/media/${p.id}/${heard}`; else play.removeAttribute('src'); }
+  const olist = yours.map(v => v.id + '=' + v.name).join('|') + '#' + (s.own_as || '');
+  if (as.dataset.list !== olist) {
+    as.dataset.list = olist;
+    as.replaceChildren(h('option', { value: '' }, 'Heard as you recorded it'), ...yours.map(v => h('option', { value: v.id }, 'Turned into ' + v.name)),
+      ...(s.own_as && !target ? [h('option', { value: s.own_as }, 'Turned into a voice that was removed')] : []));
+    as.value = s.own_as || '';
+  }
+  setIfIdle(as, s.own_as || '');
+  as.hidden = !s.own || !(yours.length || s.own_as);
+  off.hidden = !s.own;
+  const jobs = ST.jobs.filter(j => j.project === p.id && j.shot === s.id && j.kind === 'voice');
+  const busy = jobs.find(j => j.status === 'running') || jobs.find(j => j.status === 'waiting'), last = jobs[jobs.length - 1];
+  again.hidden = !(s.own && s.own_as && target && maker.ready);
+  again.disabled = !!busy;
+  const secs = turned ? s.own_voice_seconds : s.own_seconds, name = target ? target.name : 'that voice';
+  let note = '';
+  if (s.own) {
+    note = busy && s.own_as ? (busy.status === 'running' ? `${busy.phase || 'Turning it into ' + name}…` : `Waiting in the queue to be turned into ${name}.`)
+      : last && last.status === 'failed' && s.own_as ? "Didn't work: " + (last.error || 'unknown problem') + ' Until then it is heard as you recorded it.'
+      : s.own_as && !turned && !maker.ready ? (maker.why || '') + ' Until then it is heard as you recorded it.'
+      : turned ? `Your line in ${name}, ${(+secs || 0).toFixed(1)} seconds.`
+      : `Your own recording${s.own_from ? ' (' + s.own_from + ')' : ''}, ${(+secs || 0).toFixed(1)} seconds.`;
+    if (s.video && s.lips_video === s.video && s.lips_voice && s.lips_voice !== s.own) note += ' It was recorded again after this clip was filmed to the line: make the video again for the lips to match.';
+    else if ((+secs || 0) + 0.45 > (s.seconds || 5) + 0.3) note += p.shots.filter(x => x.video || x === s).pop() === s
+      ? ' Longer than this shot, the last one: the movie ends before the line does.'
+      : ' Longer than this shot: it runs on into the next one.';
+  }
+  const on = card.querySelector('[data-onote]'); on.textContent = note;
+  on.className = last && last.status === 'failed' && s.own && s.own_as && !busy ? 'bad' : 'dim';
+}
+let REC = null;   // the one recording going on: {key, rec, stream, chunks, started, timer, max, done}
+function recSeconds() { return REC ? (Date.now() - REC.started) / 1000 : 0; }
+function recLabel(b) {
+  const on = !!(REC && REC.key === b.dataset.recKey);
+  const t = Math.floor(recSeconds());
+  b.textContent = on ? `■ Stop (${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')})` : b.dataset.label;
+  b.classList.toggle('recording', on);
+}
+function drawRecording() { document.querySelectorAll('[data-rec-key]').forEach(recLabel); }
+async function startRecording(key, max, done) {
+  if (REC) { if (REC.key === key) stopRecording(); else toast('Something else is being recorded. Stop that first.'); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) return toast('This browser cannot record sound. Use a sound file instead.');
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { return toast('The microphone could not be used. Allow it for this page in the browser (the icon at the left of the address), or use a sound file.'); }
+  const type = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4', 'audio/webm'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+  const rec = type ? new MediaRecorder(stream, { mimeType: type }) : new MediaRecorder(stream);
+  const r = REC = { key, rec, stream, chunks: [], started: Date.now(), max, done };
+  rec.ondataavailable = e => { if (e.data && e.data.size) r.chunks.push(e.data); };
+  rec.onstop = () => {
+    clearInterval(r.timer); r.stream.getTracks().forEach(t => t.stop());
+    if (REC === r) REC = null;
+    drawRecording();
+    const mime = rec.mimeType || type || 'audio/webm';
+    const ext = /mp4|m4a|aac/.test(mime) ? 'm4a' : /ogg/.test(mime) ? 'ogg' : 'webm';
+    if (r.chunks.length) r.done(new Blob(r.chunks, { type: mime }), 'recording.' + ext);
+  };
+  rec.start(250);
+  r.timer = setInterval(() => { if (recSeconds() >= r.max) stopRecording(); else drawRecording(); }, 250);
+  drawRecording();
+}
+function stopRecording() { if (REC && REC.rec.state !== 'inactive') REC.rec.stop(); }
+function recordLine(pid, sid) { startRecording('shot:' + sid, 60, (blob, name) => sendOwn(pid, sid, blob, name, true)); }
+let ownTarget = null;
+function uploadOwn(input) { const f = input.files[0]; input.value = ''; if (f && ownTarget) sendOwn(ownTarget.pid, ownTarget.sid, f, f.name, false); }
+async function sendOwn(pid, sid, body, name, recorded) {
+  toast(recorded ? 'Saving your recording…' : 'Adding the sound file…');
+  const headers = { 'X-Storyboard': '1', 'X-Filename': encodeURIComponent(name) };
+  if (recorded) headers['X-Recorded'] = '1';
+  const r = await fetch(`/api/project/${pid}/shot/${sid}/own`, { method: 'POST', headers, body }).catch(() => null);
+  const j = r ? await r.json().catch(() => ({})) : {};
+  toast(r && r.ok ? `Your line is on this shot (${(+j.seconds).toFixed(1)} seconds). The movie plays it${j.added ? ' in the voice you chose, once it is turned' : ' as it is'}.`
+    : (j.error || 'That did not work.'));
+  poll();
+}
+
+// ---- your voices ----
+function openVoices() { drawVoices(); $('#voicesdlg').showModal(); }
+function drawVoices() {
+  const N = ST.narrator || {}, yours = N.mine || [], maker = N.maker || {};
+  const vm = $('#vmaker');
+  vm.textContent = maker.ready ? '' : maker.supported === false ? maker.why || ''
+    : 'You can save a voice now. Lines are spoken in it once the voice maker is here: open Models and download the Voice maker kit (about 2.2 GB).';
+  vm.className = 'note dim';
+  const key = JSON.stringify([yours, N.voices || [], !!N.ready]);
+  const box = $('#vlist'); if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  const readers = (N.voices || []).filter(v => v !== 'default');
+  box.replaceChildren(...(yours.length ? yours.map(v => {
+    const vid = v.id.slice(5);
+    return h('div', { class: 'vrow' },
+      h('input', { type: 'text', value: v.name, maxlength: 40, title: 'Its name. Change it here.', onchange: e => act(`/api/voices/${vid}`, { name: e.target.value }) }),
+      h('audio', { controls: true, preload: 'none', src: `/api/voices/${vid}/sample.wav`, title: 'The recording it is made from' }),
+      N.ready && readers.length && h('select', { title: 'Typed lines are read by this narrator voice first, then turned into yours. One near its pitch works best.', onchange: e => act(`/api/voices/${vid}`, { reader: e.target.value }) },
+        readers.map(r => h('option', { value: r, selected: r === v.reader }, 'read first by ' + r))),
+      h('span', { class: 'dim', style: 'font-size:12.5px' }, `${(+v.seconds || 0).toFixed(0)} s${v.pitch ? ', about ' + Math.round(v.pitch) + ' Hz' : ''}`),
+      h('button', { class: 'small ghost danger', title: 'Put this voice away (its recording is kept in the data folder)', onclick: () => { if (confirm(`Put the voice ${v.name} away? Lines set to it will need another voice.`)) act(`/api/voices/${vid}/remove`); } }, 'Put away'));
+  }) : [h('div', { class: 'dim', style: 'font-size:13.5px' }, 'No voices of your own yet.')]));
+}
+async function makeVoice(body, name, recorded) {
+  const vname = $('#vname').value.trim();
+  toast('Saving the voice…');
+  const headers = { 'X-Storyboard': '1', 'X-Filename': encodeURIComponent(name), 'X-Voice-Name': encodeURIComponent(vname), 'X-Consent': $('#vconsent').checked ? 'yes' : 'no' };
+  if (recorded) headers['X-Recorded'] = '1';
+  const r = await fetch('/api/voices/make', { method: 'POST', headers, body }).catch(() => null);
+  const j = r ? await r.json().catch(() => ({})) : {};
+  if (r && r.ok) { toast(`${j.name} is saved (${(+j.seconds).toFixed(0)} seconds of voice). Choose it under “Spoken by” on a shot.`); $('#vname').value = ''; $('#vconsent').checked = false; }
+  else toast(j.error || 'That did not work.');
+  poll();
+}
+function voiceReady() {
+  if (!$('#vname').value.trim()) { toast('Give the voice a name first.'); $('#vname').focus(); return false; }
+  if (!$('#vconsent').checked) { toast('Tick the box first: only your own voice, or the voice of someone who said yes.'); return false; }
+  return true;
+}
+$('#vrec').addEventListener('click', () => { if (REC && REC.key === 'voice') return stopRecording(); if (voiceReady()) startRecording('voice', 30, (blob, name) => makeVoice(blob, name, true)); });
+$('#vfile').addEventListener('click', () => { if (voiceReady()) $('#vfilein').click(); });
+$('#vfilein').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) makeVoice(f, f.name, false); });
+$('#vclose').addEventListener('click', () => { if (REC && REC.key === 'voice') stopRecording(); $('#voicesdlg').close(); });
+
 let voiceAudio = null;
 function listenVoice() {
   const v = $('#nvoice').value; if (!v) return;
@@ -809,14 +972,21 @@ function buildShot(p, s, i, unit) {
       h('textarea', { rows: 2, maxlength: 4000, 'data-t': 'caption', placeholder: 'Pip had always wondered what the sky felt like.', oninput: e => saveLater(s.id + 'c', base, { caption: e.target.value }) }, s.caption || ''),
       h('div', { 'data-vrow': '1', hidden: true },
         h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px' },
-          h('select', { 'data-t': 'speaker', title: 'Whose voice says this line: the narrator, or a character in their own voice', onchange: e => act(base, { speaker: e.target.value }) },
-            h('option', { value: '' }, 'Spoken by the narrator'),
-            ((ST.narrator || {}).voices || []).filter(v => v !== 'default').map(v => h('option', { value: v, selected: v === (s.speaker || '') }, 'Spoken by ' + v))),
+          h('select', { 'data-t': 'speaker', title: 'Whose voice says this line: the narrator, or a character in their own voice (yours too: Your voices… in the Narrator box)', onchange: e => choose(e, base, { speaker: e.target.value }) }),
           h('label', { class: 'chk', 'data-lips': '1', hidden: true, style: 'margin:0', title: 'With LTX 2.5 as the video model, this clip is filmed to the line: the mouth of the character who says it moves with the words. If several characters are in the shot, the first one in its Who box speaks. The line is read aloud first if it has not been.' },
             h('input', { type: 'checkbox', 'data-t': 'lips', onchange: e => act(base, { lips: e.target.checked }) }), h('span', {}, 'Lips move with the line')),
           h('button', { class: 'small', 'data-vmake': '1', title: 'Read this line aloud (again)', onclick: () => act(base + '/make', { what: 'voice' }) }, 'Read aloud'),
           h('audio', { 'data-voice': '1', controls: true, preload: 'none', style: 'height:30px;max-width:230px', hidden: true }),
           h('span', { class: 'dim', 'data-vnote': '1', style: 'font-size:12.5px' }))),
+      // The line in your own recording: recorded here, or a sound file (also dropped on the shot). It is always heard.
+      h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px' },
+        h('button', { class: 'small', 'data-orec': '1', 'data-rec-key': 'shot:' + s.id, 'data-label': 'Record the line yourself', title: 'Say this line into the microphone. The movie plays it as you said it, and with LTX 2.5 as the video model the lips can move with it. Press again to stop.', onclick: () => recordLine(p.id, s.id) }, 'Record the line yourself'),
+        h('button', { class: 'small ghost', 'data-ofile': '1', title: 'Use a sound file of the line (or drop one on this ' + u + ')', onclick: () => { ownTarget = { pid: p.id, sid: s.id }; $('#ownfile').click(); } }, 'Use a sound file'),
+        h('audio', { 'data-oplay': '1', controls: true, preload: 'none', style: 'height:30px;max-width:230px', hidden: true }),
+        h('select', { 'data-t': 'own_as', hidden: true, title: 'Heard as you recorded it, or turned into one of your voices (same timing, another voice)', onchange: e => choose(e, base, { own_as: e.target.value }) }),
+        h('button', { class: 'small ghost', 'data-oagain': '1', hidden: true, title: 'Turn the recording into that voice again (each time comes out a little different)', onclick: () => act(base + '/make', { what: 'voice' }) }, 'Again'),
+        h('button', { class: 'small ghost danger', 'data-oremove': '1', hidden: true, title: 'Take your recording off this ' + u + ' (its file stays in the project folder). The narrator then reads the written line again, if the narrator is on.', onclick: () => { if (confirm('Take your recording off this ' + u + '?')) act(base + '/own/remove'); } }, 'Take it off'),
+        h('span', { class: 'dim', 'data-onote': '1', style: 'font-size:12.5px' })),
       ST.captions && h('label', { class: 'lbl' }, 'Title on the picture (optional: big words over this ' + u + ', like CHAPTER ONE; words after a | are set smaller)'),
       ST.captions && h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' },
         h('input', { type: 'text', style: 'flex:1;min-width:220px', maxlength: 300, 'data-t': 'title', placeholder: 'CHAPTER ONE | The night before', value: s.title || '', oninput: e => saveLater(s.id + 'h', base, { title: e.target.value }) }),
@@ -847,6 +1017,12 @@ async function seeWords(base, card) {
   $('#big img').src = `${base}/words.jpg?t=${Date.now()}`; $('#big').showModal();
 }
 
+function dropOwn(pid, sid, e) {
+  const f = e.dataTransfer && e.dataTransfer.files[0]; if (!f) return;
+  e.preventDefault();
+  if (!/^(audio|video)\//.test(f.type) && !/\.(mp3|m4a|wav|aac|flac|ogg|oga|opus|webm|mp4|mov|aif|aiff|caf)$/i.test(f.name)) return toast('Drop a sound file on a shot to use it as that shot’s line.');
+  sendOwn(pid, sid, f, f.name, false);
+}
 function patchShot(p, s, i, est, fast) {
   const card = document.querySelector(`[data-shot="${s.id}"]`); if (!card) return;
   for (const k of ['text', 'motion', 'caption', 'sound', 'title']) setIfIdle(card.querySelector(`[data-t="${k}"]`), s[k] || '');
@@ -863,10 +1039,23 @@ function patchShot(p, s, i, est, fast) {
   if (player.dataset.file !== (s.sfx || '')) { player.dataset.file = s.sfx || ''; player.hidden = !s.sfx; if (s.sfx) player.src = `/media/${p.id}/${s.sfx}`; else player.removeAttribute('src'); }
   // The narration line read aloud: shown once a voice is here, or the line has been read.
   const vrow = card.querySelector('[data-vrow]'), vplay = card.querySelector('[data-voice]'), canSpeak = !!(ST.narrator || {}).ready;
-  vrow.hidden = !(canSpeak || s.voice);
+  if (!card.dataset.drop) {   // a sound file dropped anywhere on the shot becomes its line
+    card.dataset.drop = '1';
+    card.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+    card.addEventListener('drop', e => dropOwn(p.id, s.id, e));
+  }
+  vrow.hidden = !(canSpeak || s.voice || s.own);
+  const spk = card.querySelector('[data-t="speaker"]'), N = ST.narrator || {}, yours = N.mine || [];
+  const choices = [...(N.voices || []).filter(v => v !== 'default').map(v => [v, v]), ...yours.map(v => [v.id, v.name + ' (your voice)'])];
+  if (s.speaker && !choices.some(c => c[0] === s.speaker)) choices.push([s.speaker, s.speaker.startsWith('mine:') ? 'a voice of yours that was removed' : s.speaker]);
+  const clist = choices.map(c => c.join('=')).join('|');
+  if (spk.dataset.list !== clist) { spk.dataset.list = clist; spk.replaceChildren(h('option', { value: '' }, 'Spoken by the narrator'), ...choices.map(([v, l]) => h('option', { value: v }, 'Spoken by ' + l))); spk.value = s.speaker || ''; }
+  // with your own recording on the shot, the line is not read aloud: the reading's own controls step aside
+  spk.hidden = card.querySelector('[data-vmake]').hidden = !!s.own;
   card.querySelector('[data-vmake]').disabled = !canSpeak || !(s.caption || '').trim() || ST.jobs.some(j => j.project === p.id && j.shot === s.id && j.kind === 'voice' && (j.status === 'waiting' || j.status === 'running'));
-  if (vplay.dataset.file !== (s.voice || '')) { vplay.dataset.file = s.voice || ''; vplay.hidden = !s.voice; if (s.voice) vplay.src = `/media/${p.id}/${s.voice}`; else vplay.removeAttribute('src'); }
-  const words = (s.caption || '').trim().split(/\s+/).filter(Boolean).length, takes = s.voice ? s.voice_seconds || 0 : words / 2.6;
+  if (vplay.dataset.file !== (s.own ? '' : s.voice || '')) { vplay.dataset.file = s.own ? '' : s.voice || ''; vplay.hidden = !vplay.dataset.file; if (vplay.dataset.file) vplay.src = `/media/${p.id}/${s.voice}`; else vplay.removeAttribute('src'); }
+  patchOwn(p, s, card);
+  const words = s.own ? 0 : (s.caption || '').trim().split(/\s+/).filter(Boolean).length, takes = s.voice ? s.voice_seconds || 0 : words / 2.6;
   card.querySelector('[data-vnote]').textContent = !words ? '' : s.video && s.lips_video === s.video && s.lips_voice && s.lips_voice !== s.voice
     ? 'The line was read again after this clip was filmed to it: make the video again for the lips to match.'
     : takes + 0.45 > (s.seconds || 5) + 0.3
@@ -874,13 +1063,13 @@ function patchShot(p, s, i, est, fast) {
     : s.voice ? `${takes.toFixed(1)} seconds` : '';
   // Lip sync: offered on a character's line; only LTX 2.5 can film it.
   const lips = card.querySelector('[data-lips]');
-  lips.hidden = !s.speaker;
+  lips.hidden = !s.speaker && !s.own;
   const lipsBox = lips.querySelector('input'); if (document.activeElement !== lipsBox) lipsBox.checked = s.lips !== false;
   lips.querySelector('span').textContent = ST.video_engine === 'ltx' ? 'Lips move with the line' : 'Lips move with the line (with LTX 2.5 as the video model)';
   const who = card.querySelector('[data-t="who"]');
   if (who && document.activeElement !== who && who.value.split(',').map(x => x.trim()).filter(Boolean).join(', ') !== (s.who || []).join(', ')) who.value = (s.who || []).join(', ');
   setIfIdle(card.querySelector('[data-t="seconds"]'), String(s.seconds || 3));
-  setIfIdle(card.querySelector('[data-t="speaker"]'), s.speaker || '');
+  setIfIdle(spk, s.speaker || '');
   const sf = card.querySelector('[data-t="start_from"]'); setIfIdle(sf, s.start_from || 'picture');
   sf.options[1].disabled = i === 0;
   for (const kind of ['image', 'video']) {

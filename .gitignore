@@ -1,6 +1,8 @@
 # The engine and its models are installed by setup.command and the Models page, never committed
 ComfyUI/
 MODELS/
+# The voice maker (Seed-VC, its own Python and its models): installed by its kit on the Models page
+voice-engine/
 *.safetensors
 *.gguf
 *.sft
