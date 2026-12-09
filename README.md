@@ -38,7 +38,9 @@ good reaction shot.
 line (otherwise it is the first name in the shot's Who box). The line can also have an answer: type it in the box
 below the line, choose its voice and who answers. The two are read one after the other into one recording with a
 short pause, the video model is told who speaks first and who answers, and the captions change from the line to
-the answer as it is said. Keep both short: together with the pause they should fit in the shot.
+the answer as it is said. Keep both short: together with the pause they should fit in the shot. An answer belongs
+to a line a character says: set the line back to the narrator and the answer is kept but not used, until a
+character says the line again.
 
 **Names the voices say wrong.** A project can list words to be read differently from how they are written (its
 `say` setting, e.g. `{"Comedeez": "Commadeez"}`): the voices read the second spelling, the captions keep the first.

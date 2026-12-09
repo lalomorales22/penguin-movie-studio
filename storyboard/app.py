@@ -1504,14 +1504,19 @@ def reply_voice(p, s):
     return s.get("reply_speaker") or (p.get("narrator") or {}).get("voice") or ""
 
 
-def voice_print(p, s):
-    """What a shot's spoken line was made from: the words and the voice (and the answer's, when it has one). When any
-    of them changes, the line is stale. A line without an answer keeps the print it always had."""
-    words = spoken(p, " ".join((s.get("caption") or "").split()))
-    reply = spoken(p, reply_of(s))
+def voice_print_of_line(voice, words, reply_voice="", reply=""):
+    """The print of a line read in `voice` (and of its answer read in `reply_voice`, when it has one). A line without
+    an answer keeps the print it always had."""
     if reply:
-        return voice_print_of(f"{line_voice(p, s)}|{reply_voice(p, s)}", f"{words}\n{reply}")
-    return voice_print_of(line_voice(p, s), words)
+        return voice_print_of(f"{voice}|{reply_voice}", f"{words}\n{reply}")
+    return voice_print_of(voice, words)
+
+
+def voice_print(p, s):
+    """What a shot's spoken line is made from now: the words as the voice reads them and the voice (and the answer's,
+    when it has one). When any of them changes, the line is stale."""
+    return voice_print_of_line(line_voice(p, s), spoken(p, " ".join((s.get("caption") or "").split())),
+                               reply_voice(p, s), spoken(p, reply_of(s)))
 
 
 def own_stale(s):
@@ -1836,9 +1841,13 @@ def cast_named(p, name):
 
 
 def reply_of(s):
-    """The answer to a shot's line, said by someone else in the same shot ("" when there is none). A shot that plays
-    your own recording has no answer: the recording is the whole line."""
-    return "" if s.get("own") else " ".join((s.get("reply") or "").split())
+    """The answer to a shot's line, said by someone else in the same shot ("" when there is none). Only a line a
+    character says has one, the same rule by which the page shows the answer box: when the line goes back to the
+    narrator, or the shot plays your own recording (the recording is the whole line), its answer stays written but is
+    not read, captioned or filmed, until a character says the line again."""
+    if s.get("own") or not s.get("speaker") or not (s.get("caption") or "").strip():
+        return ""
+    return " ".join((s.get("reply") or "").split())
 
 
 def talkers(p, s):
@@ -2365,7 +2374,7 @@ def run_voice_job(job):
         want = line_voice(p, s)
         spoken_by = s.get("speaker") or ""
         reply, want2 = reply_of(s), reply_voice(p, s)
-        made_from = voice_print(p, s)
+        said, answered = spoken(p, words), spoken(p, reply)   # as the voices read them ("say it like this" words)
         mdir = media_dir(p["id"])
         mdir.mkdir(parents=True, exist_ok=True)
         name = f"{s['id']}_voice_{len(s.get('voices', [])) + 1}.wav"
@@ -2386,13 +2395,13 @@ def run_voice_job(job):
     voice = voices.pick(want)
     split = None
     try:
-        length = voices.speak(spoken(p, words), voice, mdir / name)
+        length = voices.speak(said, voice, mdir / name)
         if reply:
             # the answer, read in its own voice and put after the line with a short pause: one sound file, so the
             # movie, the captions and lip sync handle the exchange as they handle one line
             job["stage"] = "Reading the answer aloud"
             part = mdir / (name[:-4] + "_answer.wav")
-            voices.speak(spoken(p, reply), voices.pick(want2), part)
+            voices.speak(answered, voices.pick(want2), part)
             a, b = voices.load(mdir / name), voices.load(part)
             part.unlink(missing_ok=True)
             if a is None or b is None:
@@ -2411,11 +2420,14 @@ def run_voice_job(job):
             (mdir / name).unlink(missing_ok=True)
             raise JobFailed("The shot was deleted while this was being made.")
         nar = p.setdefault("narrator", {"on": True, "voice": "", "music": "medium"})
-        if not nar.get("voice") and not spoken_by:
-            nar["voice"] = voice          # the first line read decides the voice, until another is chosen
+        chosen = voice if not nar.get("voice") and not spoken_by else ""
+        if chosen:
+            nar["voice"] = chosen          # the first line read decides the voice, until another is chosen
         s.setdefault("voices", []).append(name)
         s["voice"] = name
-        s["voice_print"] = made_from   # what this reading was made from
+        # what this reading was made from: the words and voices as they were when it began, a voice left to a
+        # narrator who had none counted as the one just chosen (or the first line read would count as unread)
+        s["voice_print"] = voice_print_of_line(want or chosen, said, want2 or chosen, answered)
         s["voice_seconds"] = round(length, 2)
         if split:
             s["voice_split"] = split   # where the answer begins, from the start of the line
