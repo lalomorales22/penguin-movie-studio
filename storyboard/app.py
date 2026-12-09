@@ -1491,6 +1491,14 @@ def line_voice(p, s):
     return s.get("speaker") or (p.get("narrator") or {}).get("voice") or ""
 
 
+def spoken(p, text):
+    """A line as the voice reads it: the project's "say it like this" words swapped in (p["say"], e.g. a made-up
+    name spelled the way it sounds: {"Comedeez": "Comma deez"}). The captions keep the line as it is written."""
+    for word, say in (p.get("say") or {}).items():
+        text = re.sub(r"\b" + re.escape(word) + r"\b", say, text, flags=re.I)
+    return text
+
+
 def reply_voice(p, s):
     """Whose voice reads the answer to a shot's line: the one chosen for it, else the narrator's."""
     return s.get("reply_speaker") or (p.get("narrator") or {}).get("voice") or ""
@@ -1499,8 +1507,8 @@ def reply_voice(p, s):
 def voice_print(p, s):
     """What a shot's spoken line was made from: the words and the voice (and the answer's, when it has one). When any
     of them changes, the line is stale. A line without an answer keeps the print it always had."""
-    words = " ".join((s.get("caption") or "").split())
-    reply = reply_of(s)
+    words = spoken(p, " ".join((s.get("caption") or "").split()))
+    reply = spoken(p, reply_of(s))
     if reply:
         return voice_print_of(f"{line_voice(p, s)}|{reply_voice(p, s)}", f"{words}\n{reply}")
     return voice_print_of(line_voice(p, s), words)
@@ -2378,13 +2386,13 @@ def run_voice_job(job):
     voice = voices.pick(want)
     split = None
     try:
-        length = voices.speak(words, voice, mdir / name)
+        length = voices.speak(spoken(p, words), voice, mdir / name)
         if reply:
             # the answer, read in its own voice and put after the line with a short pause: one sound file, so the
             # movie, the captions and lip sync handle the exchange as they handle one line
             job["stage"] = "Reading the answer aloud"
             part = mdir / (name[:-4] + "_answer.wav")
-            voices.speak(reply, voices.pick(want2), part)
+            voices.speak(spoken(p, reply), voices.pick(want2), part)
             a, b = voices.load(mdir / name), voices.load(part)
             part.unlink(missing_ok=True)
             if a is None or b is None:
@@ -3386,6 +3394,9 @@ class Handler(BaseHTTPRequestHandler):
                         merge_cast(p, b["cast"])
                     if "refs" in b:
                         p["refs"] = bool(b["refs"])
+                    if isinstance(b.get("say"), dict):  # words the voices read differently from how they are written
+                        p["say"] = {clean(k, 60): clean(v, 120) for k, v in list(b["say"].items())[:50]
+                                    if clean(k, 60) and clean(v, 120)}
                     if isinstance(b.get("music"), dict):
                         mm = p.setdefault("music", {})
                         if "on" in b["music"]:

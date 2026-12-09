@@ -40,6 +40,9 @@ below the line, choose its voice and who answers. The two are read one after the
 short pause, the video model is told who speaks first and who answers, and the captions change from the line to
 the answer as it is said. Keep both short: together with the pause they should fit in the shot.
 
+**Names the voices say wrong.** A project can list words to be read differently from how they are written (its
+`say` setting, e.g. `{"Comedeez": "Commadeez"}`): the voices read the second spelling, the captions keep the first.
+
 **Camera.** Each shot has a Camera choice: still on a tripod, slow push in, pull back, pan, tilt, tracking,
 handheld, crane up or down, or circling. Its words lead the video prompt, where the model follows them best. Left
 on "As the motion line says", the video model tends to push slowly in on almost every shot, so mixing still shots
