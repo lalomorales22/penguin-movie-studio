@@ -142,6 +142,27 @@ KINDS = {
     "other": {"label": "Something else", "unit": "Shot"},
 }
 START_FROM = ("picture", "previous", "text")
+# How the camera moves in a shot's video: (the choice's name, the words the video model is given). The words lead the
+# video prompt, where the model follows them best. "" leaves the camera to the motion line, and to the model, which
+# left alone pushes slowly in on almost every shot: a still camera has to be asked for.
+CAMERAS = {
+    "": ("As the motion line says", ""),
+    "still": ("Still, on a tripod", "Static locked-off shot: the camera stands on a tripod and the frame stays fixed; "
+                                    "only the people and things in it move."),
+    "push": ("Slow push in", "The camera slowly dollies forward toward the subject."),
+    "pull": ("Pull back", "The camera slowly dollies backward, revealing more of the scene around the subject."),
+    "pan_left": ("Pan left", "The camera stays in place and pans slowly to the left across the scene."),
+    "pan_right": ("Pan right", "The camera stays in place and pans slowly to the right across the scene."),
+    "tilt_up": ("Tilt up", "The camera stays in place and tilts slowly upward."),
+    "tilt_down": ("Tilt down", "The camera stays in place and tilts slowly downward."),
+    "track": ("Track alongside", "Tracking shot: the camera moves sideways alongside the subject, keeping pace with them."),
+    "handheld": ("Handheld", "Handheld camera: the frame sways and jolts a little, as if held by someone standing "
+                             "right there in the scene."),
+    "crane_up": ("Crane up", "The camera rises slowly on a crane, looking down over the scene."),
+    "crane_down": ("Crane down", "The camera descends slowly on a crane toward the scene."),
+    "orbit": ("Circle around", "The camera circles slowly around the subject."),
+}
+REPLY_GAP = 0.35   # seconds of quiet between a shot's line and the answer to it
 # Music for a movie: the instrument line-ups the composer can be asked for (music.py knows what each one means).
 MUSIC_STYLES = ("film", "orchestra", "strings", "quartet", "piano", "chamber", "brass", "choir", "jazz", "rock", "pop",
                 "electronic", "lofi", "latin", "folk", "world", "auto", "song")
@@ -1470,9 +1491,19 @@ def line_voice(p, s):
     return s.get("speaker") or (p.get("narrator") or {}).get("voice") or ""
 
 
+def reply_voice(p, s):
+    """Whose voice reads the answer to a shot's line: the one chosen for it, else the narrator's."""
+    return s.get("reply_speaker") or (p.get("narrator") or {}).get("voice") or ""
+
+
 def voice_print(p, s):
-    """What a shot's spoken line was made from: the words and the voice. When either changes, the line is stale."""
-    return voice_print_of(line_voice(p, s), " ".join((s.get("caption") or "").split()))
+    """What a shot's spoken line was made from: the words and the voice (and the answer's, when it has one). When any
+    of them changes, the line is stale. A line without an answer keeps the print it always had."""
+    words = " ".join((s.get("caption") or "").split())
+    reply = reply_of(s)
+    if reply:
+        return voice_print_of(f"{line_voice(p, s)}|{reply_voice(p, s)}", f"{words}\n{reply}")
+    return voice_print_of(line_voice(p, s), words)
 
 
 def own_stale(s):
@@ -1513,7 +1544,9 @@ def uses_maker(job):
     _, s = find_shot(p, job["shot"]) if p else (-1, None)
     if not s:
         return False
-    return bool(s.get("own_as")) if s.get("own") else voices.is_mine(line_voice(p, s))
+    if s.get("own"):
+        return bool(s.get("own_as"))
+    return voices.is_mine(line_voice(p, s)) or bool(reply_of(s)) and voices.is_mine(reply_voice(p, s))
 
 
 def wants_lips(p, s):
@@ -1775,7 +1808,8 @@ def video_prompt(p, s, lips=False, engine=None):
     """lips: the shot is filmed to its spoken line (lip sync), so the words and who says them are part of it.
     engine "ltx": the look is given without its "no ..." parts (positive_only)."""
     style = positive_only(p.get("style")) if engine == "ltx" else p.get("style")
-    return " ".join(x for x in (sentence(s.get("motion")), lips_sentence(p, s) if lips else "", who_is_who(p, s),
+    camera = CAMERAS.get(s.get("camera") or "", CAMERAS[""])[1]
+    return " ".join(x for x in (camera, sentence(s.get("motion")), lips_sentence(p, s) if lips else "", who_is_who(p, s),
                                 sentence(s.get("text")), sentence(style)) if x)
 
 
@@ -1787,13 +1821,43 @@ def positive_only(words):
     return re.sub(r"\s*[,;]\s*$", "", out.strip()).strip()
 
 
-def lips_sentence(p, s):
-    """Who speaks the shot's line, and the words: the first character in the shot, else the person in the picture."""
+def cast_named(p, name):
+    """The project's character called `name` (any case), or None."""
+    want = (name or "").strip().lower()
+    return next((c for c in p.get("cast") or [] if want and c.get("name", "").strip().lower() == want), None)
+
+
+def reply_of(s):
+    """The answer to a shot's line, said by someone else in the same shot ("" when there is none). A shot that plays
+    your own recording has no answer: the recording is the whole line."""
+    return "" if s.get("own") else " ".join((s.get("reply") or "").split())
+
+
+def talkers(p, s):
+    """Who says the shot's line and who answers it, as the video model is told: the character chosen for each ("Said
+    by" and "Answered by"), else the first character in the shot for the line and the next one for the answer."""
     named = {"who": s.get("who"), "text": f"{s.get('motion') or ''} {s.get('text') or ''}"}
-    cast = shot_cast(p, named)
-    who = cast[0]["name"].strip() if cast else "The person in the picture"
+    names = [c["name"].strip() for c in shot_cast(p, named)]
+    # in the order of the shot's Who box (shot_cast gives them in the order of Characters, which made the first
+    # character of the project speak every two-person line)
+    order = [str(w).strip().lower() for w in s.get("who") or ()]
+    names.sort(key=lambda n: order.index(n.lower()) if n.lower() in order else len(order))
+    chosen = cast_named(p, s.get("line_by"))
+    first = chosen["name"].strip() if chosen else (names[0] if names else "The person in the picture")
+    chosen = cast_named(p, s.get("reply_by"))
+    second = chosen["name"].strip() if chosen else next((n for n in names if n != first), "Someone off-screen")
+    return first, second
+
+
+def lips_sentence(p, s):
+    """Who speaks the shot's line, and the words; then who answers, and how, when the shot has an answer."""
+    first, second = talkers(p, s)
     words = " ".join((s.get("caption") or "").split())
-    return f'{who} speaks, saying: "{words}"' if words else f"{who} speaks."   # (a recording of your own may have no words written)
+    out = f'{first} speaks, saying: "{words}"' if words else f"{first} speaks."   # (a recording of your own may have no words written)
+    reply = reply_of(s)
+    if reply:
+        out += f' Then {second} answers, saying: "{reply}"'
+    return out
 
 
 def shot_seed(p, s, key):
@@ -2292,6 +2356,8 @@ def run_voice_job(job):
         words = " ".join((s.get("caption") or "").split())
         want = line_voice(p, s)
         spoken_by = s.get("speaker") or ""
+        reply, want2 = reply_of(s), reply_voice(p, s)
+        made_from = voice_print(p, s)
         mdir = media_dir(p["id"])
         mdir.mkdir(parents=True, exist_ok=True)
         name = f"{s['id']}_voice_{len(s.get('voices', [])) + 1}.wav"
@@ -2300,17 +2366,34 @@ def run_voice_job(job):
     if not words:
         raise JobFailed("Write this shot's narration line first.")
     job["stage"] = "Reading the line aloud"
-    if voices.is_mine(want):
-        if not voices.voice_info(want):
-            raise JobFailed("The voice this line is set to was removed. Choose another voice for it.")
-        job["stage"] = f"Reading the line aloud in {voices.name_of(want)}"
+    for v in (want, want2) if reply else (want,):
+        if voices.is_mine(v):
+            if not voices.voice_info(v):
+                raise JobFailed("The voice this line (or its answer) is set to was removed. Choose another voice for it.")
+            job["stage"] = f"Reading the line aloud in {voices.name_of(v)}"
     ensure_ollama()
     st = voices.state(block=True)
     if not st["ready"]:
         raise JobFailed(st["why"])
     voice = voices.pick(want)
+    split = None
     try:
         length = voices.speak(words, voice, mdir / name)
+        if reply:
+            # the answer, read in its own voice and put after the line with a short pause: one sound file, so the
+            # movie, the captions and lip sync handle the exchange as they handle one line
+            job["stage"] = "Reading the answer aloud"
+            part = mdir / (name[:-4] + "_answer.wav")
+            voices.speak(reply, voices.pick(want2), part)
+            a, b = voices.load(mdir / name), voices.load(part)
+            part.unlink(missing_ok=True)
+            if a is None or b is None:
+                raise JobFailed("The line and its answer could not be put together.")
+            split = round(len(a) / voices.RATE + REPLY_GAP, 2)
+            a.extend(array.array("h", bytes(2 * int(REPLY_GAP * voices.RATE))))
+            a.extend(b)
+            voices.save(a, mdir / name)
+            length = len(a) / voices.RATE
     except ValueError as e:
         raise JobFailed(str(e))
     with LOCK:
@@ -2324,8 +2407,12 @@ def run_voice_job(job):
             nar["voice"] = voice          # the first line read decides the voice, until another is chosen
         s.setdefault("voices", []).append(name)
         s["voice"] = name
-        s["voice_print"] = voice_print_of(want or line_voice(p, s), words)   # what this reading was made from
+        s["voice_print"] = made_from   # what this reading was made from
         s["voice_seconds"] = round(length, 2)
+        if split:
+            s["voice_split"] = split   # where the answer begins, from the start of the line
+        else:
+            s.pop("voice_split", None)
         save_project(p)
 
 
@@ -2674,6 +2761,7 @@ def state_view():
             "awake": proc is not None and proc.poll() is None,
             "projects": list(P.values()), "shapes": {k: v["label"] for k, v in SHAPES.items()},
             "kinds": KINDS, "seconds_choices": SECONDS_CHOICES,
+            "cameras": [[k, v[0]] for k, v in CAMERAS.items()],
             "turbo": turbo_available() and video_engine() == "wan",  # only Wan 5B has a separate fast mode
             "video_engine": video_engine(),  # "ltx" can film a character's line with lip sync
             "kits": models.summary().get("kits", {}),  # which model kits are here (the Models page has the details)
@@ -2771,7 +2859,8 @@ def export_movie(pid):
         # a line whose clip was filmed to it (lip sync) starts exactly where the mouth expects it
         pinned = [bool(v) and s.get("lips_video") == s.get("video") for s, v in zip(used, said)]
         caps, shape = captions.settings(p), p.get("shape", "wide")
-        lines = [{"caption": s.get("caption") or "", "title": s.get("title") or "",
+        lines = [{"caption": s.get("caption") or "", "title": s.get("title") or "", "reply": reply_of(s),
+                  "split": s.get("voice_split") if v and v.name == s.get("voice") else None,
                   "voice": (float(sec or 0) or None) if v else None} for s, (v, sec) in zip(used, spoken_lines)]
     if not clips:
         raise ValueError("There are no finished videos to join yet.")
@@ -3478,6 +3567,21 @@ class Handler(BaseHTTPRequestHandler):
                         if "speaker" in b:  # a character's line: read in that character's voice, not the narrator's
                             check_voice_choice(clean(b["speaker"], 60))
                             s["speaker"] = clean(b["speaker"], 60)
+                        if "camera" in b:  # how the camera moves in this shot's video
+                            if str(b["camera"]) not in CAMERAS:
+                                raise ValueError("That camera move is not one of the choices.")
+                            s["camera"] = str(b["camera"])
+                        for key in ("line_by", "reply_by"):  # the character on screen who says the line / answers it
+                            if key in b:
+                                who = clean(b[key], 40)
+                                if who and not cast_named(p, who):
+                                    raise ValueError(f"There is no character called {who} in Characters.")
+                                s[key] = who
+                        if "reply" in b:  # the answer to the line, said by someone else in the shot
+                            s["reply"] = str(b["reply"])[:400]
+                        if "reply_speaker" in b:  # whose voice reads the answer
+                            check_voice_choice(clean(b["reply_speaker"], 60))
+                            s["reply_speaker"] = clean(b["reply_speaker"], 60)
                         if "lips" in b:  # lip sync: with LTX 2.5 the clip is filmed to the character's line
                             s["lips"] = bool(b["lips"])
                         if "own_as" in b:  # your own recording played as it is ("") or turned into one of your voices

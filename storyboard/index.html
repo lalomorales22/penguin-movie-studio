@@ -973,11 +973,17 @@ function buildShot(p, s, i, unit) {
       h('div', { 'data-vrow': '1', hidden: true },
         h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px' },
           h('select', { 'data-t': 'speaker', title: 'Whose voice says this line: the narrator, or a character in their own voice (yours too: Your voices… in the Narrator box)', onchange: e => choose(e, base, { speaker: e.target.value }) }),
-          h('label', { class: 'chk', 'data-lips': '1', hidden: true, style: 'margin:0', title: 'With LTX 2.5 as the video model, this clip is filmed to the line: the mouth of the character who says it moves with the words. If several characters are in the shot, the first one in its Who box speaks. The line is read aloud first if it has not been.' },
+          h('select', { 'data-t': 'line_by', hidden: true, title: 'Which character on screen says this line (whose lips move). Unticking “Lips move with the line” makes it a voice from off-screen over whoever is in the picture.', onchange: e => choose(e, base, { line_by: e.target.value }) }),
+          h('label', { class: 'chk', 'data-lips': '1', hidden: true, style: 'margin:0', title: 'With LTX 2.5 as the video model, this clip is filmed to the line: the mouth of the character who says it moves with the words. Choose who says it with “Said by”; otherwise the first one in its Who box speaks. Untick it for a voice from off-screen: the line is heard over this picture and nobody’s lips move. The line is read aloud first if it has not been.' },
             h('input', { type: 'checkbox', 'data-t': 'lips', onchange: e => act(base, { lips: e.target.checked }) }), h('span', {}, 'Lips move with the line')),
           h('button', { class: 'small', 'data-vmake': '1', title: 'Read this line aloud (again)', onclick: () => act(base + '/make', { what: 'voice' }) }, 'Read aloud'),
           h('audio', { 'data-voice': '1', controls: true, preload: 'none', style: 'height:30px;max-width:230px', hidden: true }),
-          h('span', { class: 'dim', 'data-vnote': '1', style: 'font-size:12.5px' }))),
+          h('span', { class: 'dim', 'data-vnote': '1', style: 'font-size:12.5px' })),
+        // a conversation in one shot: someone else in the picture answers the line, in their own voice
+        h('div', { 'data-rrow': '1', hidden: true, style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px' },
+          h('input', { type: 'text', style: 'flex:1;min-width:220px', maxlength: 400, 'data-t': 'reply', placeholder: 'The answer (optional): another character in this shot replies', value: s.reply || '', oninput: e => saveLater(s.id + 'r', base, { reply: e.target.value }) }),
+          h('select', { 'data-t': 'reply_speaker', title: 'Whose voice says the answer', onchange: e => choose(e, base, { reply_speaker: e.target.value }) }),
+          h('select', { 'data-t': 'reply_by', title: 'Which character on screen answers (whose lips move for the answer)', onchange: e => choose(e, base, { reply_by: e.target.value }) }))),
       // The line in your own recording: recorded here, or a sound file (also dropped on the shot). It is always heard.
       h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px' },
         h('button', { class: 'small', 'data-orec': '1', 'data-rec-key': 'shot:' + s.id, 'data-label': 'Record the line yourself', title: 'Say this line into the microphone. The movie plays it as you said it, and with LTX 2.5 as the video model the lips can move with it. Press again to stop.', onclick: () => recordLine(p.id, s.id) }, 'Record the line yourself'),
@@ -994,6 +1000,8 @@ function buildShot(p, s, i, unit) {
       h('div', { class: 'opts' },
         h('div', {}, h('label', { class: 'lbl' }, 'Video length'),
           h('select', { 'data-t': 'seconds', onchange: e => act(base, { seconds: +e.target.value }) }, ST.seconds_choices.map(n => h('option', { value: n }, plural(n, 'second') + (n > 5 ? ` (made in ${Math.ceil(n / 5)} parts)` : ''))))),
+        h('div', {}, h('label', { class: 'lbl' }, 'Camera'),
+          h('select', { 'data-t': 'camera', title: 'How the camera moves in this video. Left to itself the video model slowly pushes in on almost every shot: mix still shots, pans, handheld and the rest for a livelier movie.', onchange: e => act(base, { camera: e.target.value }) }, (ST.cameras || [['', 'As the motion line says']]).map(([k, v]) => h('option', { value: k }, v)))),
         h('div', {}, h('label', { class: 'lbl' }, 'The video starts from'),
           h('select', { 'data-t': 'start_from', onchange: e => act(base, { start_from: e.target.value }) }, Object.entries(startLabels(u)).map(([k, v]) => h('option', { value: k }, v)))),
         ST.captions && h('div', { 'data-steady': '1', hidden: true }, h('label', { class: 'lbl' }, 'The light'),
@@ -1070,6 +1078,20 @@ function patchShot(p, s, i, est, fast) {
   if (who && document.activeElement !== who && who.value.split(',').map(x => x.trim()).filter(Boolean).join(', ') !== (s.who || []).join(', ')) who.value = (s.who || []).join(', ');
   setIfIdle(card.querySelector('[data-t="seconds"]'), String(s.seconds || 3));
   setIfIdle(spk, s.speaker || '');
+  setIfIdle(card.querySelector('[data-t="camera"]'), s.camera || '');
+  // who says the line on screen, and the answer to it
+  const names = (p.cast || []).map(c => (c.name || '').trim()).filter(Boolean), nlist = names.join('|');
+  const lineBy = card.querySelector('[data-t="line_by"]'), rBy = card.querySelector('[data-t="reply_by"]'), rSpk = card.querySelector('[data-t="reply_speaker"]');
+  for (const [sel, first, val] of [[lineBy, 'Said by: first in Who', s.line_by], [rBy, 'Answered by: next in Who', s.reply_by]]) {
+    const list = nlist + '#' + (val || '');
+    if (sel.dataset.list !== list) { sel.dataset.list = list; sel.replaceChildren(h('option', { value: '' }, first), ...names.map(n => h('option', { value: n }, (sel === lineBy ? 'Said by ' : 'Answered by ') + n)), ...(val && !names.includes(val) ? [h('option', { value: val }, val)] : [])); }
+    setIfIdle(sel, val || '');
+  }
+  lineBy.hidden = !names.length || !s.speaker || !!s.own;
+  if (rSpk.dataset.list !== clist) { rSpk.dataset.list = clist; rSpk.replaceChildren(h('option', { value: '' }, 'Answer in the narrator’s voice'), ...choices.map(([v, l]) => h('option', { value: v }, 'Answer in ' + l))); }
+  setIfIdle(rSpk, s.reply_speaker || '');
+  setIfIdle(card.querySelector('[data-t="reply"]'), s.reply || '');
+  card.querySelector('[data-rrow]').hidden = !s.speaker || !!s.own || !(s.caption || '').trim();
   const sf = card.querySelector('[data-t="start_from"]'); setIfIdle(sf, s.start_from || 'picture');
   sf.options[1].disabled = i === 0;
   for (const kind of ['image', 'video']) {

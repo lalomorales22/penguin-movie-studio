@@ -31,7 +31,19 @@ instead of the narrator's: choose the voice in the "Spoken by" list under the li
 model (see Models), such a shot is filmed to its line. The line is read aloud first, and that recording is handed
 to the video model as the clip's sound, so the mouth of the character who says it moves with the words. When the
 movie is put together, the line plays exactly where the mouth expects it. A box next to the voice switches this
-off for a shot whose speaker is off screen.
+off for a shot whose speaker is off screen: the line is then heard over whoever is in the picture, which makes a
+good reaction shot.
+
+**Conversations in one shot.** When a shot has more than one character, "Said by" chooses which of them says the
+line (otherwise it is the first name in the shot's Who box). The line can also have an answer: type it in the box
+below the line, choose its voice and who answers. The two are read one after the other into one recording with a
+short pause, the video model is told who speaks first and who answers, and the captions change from the line to
+the answer as it is said. Keep both short: together with the pause they should fit in the shot.
+
+**Camera.** Each shot has a Camera choice: still on a tripod, slow push in, pull back, pan, tilt, tracking,
+handheld, crane up or down, or circling. Its words lead the video prompt, where the model follows them best. Left
+on "As the motion line says", the video model tends to push slowly in on almost every shot, so mixing still shots
+and other moves makes a livelier movie.
 
 **Your own voices.** Any shot's line can be your own recording: press "Record the line yourself" under it and
 say it into the microphone, or drop a sound file on the shot. The movie plays it as you said it, the narrator

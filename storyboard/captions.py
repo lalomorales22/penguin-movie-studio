@@ -191,6 +191,13 @@ def events(rows, opts, size, total=None):
                 end = r["begin"] + r["seconds"] - TAIL
                 if spoken:                       # a line that runs past its shot stays until it has been said
                     end = max(end, r["begin"] + VOICE_AT + spoken + 0.30)
+                reply = (r.get("reply") or "").strip()
+                if reply:
+                    # a line and its answer: each shown while it is said (or each for half the shot when unspoken)
+                    turn = r["begin"] + VOICE_AT + r["split"] if spoken and r.get("split") else (start + end) / 2
+                    caps.append([start, turn - 0.2, n, r["caption"]])
+                    caps.append([turn - 0.12, end, n, reply])
+                    continue
                 caps.append([start, end, n, r["caption"]])
         for k, c in enumerate(caps):
             if k + 1 < len(caps):
