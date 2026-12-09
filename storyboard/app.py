@@ -1493,9 +1493,13 @@ def line_voice(p, s):
 
 def spoken(p, text):
     """A line as the voice reads it: the project's "say it like this" words swapped in (p["say"], e.g. a made-up
-    name spelled the way it sounds: {"Comedeez": "Comma deez"}). The captions keep the line as it is written."""
+    name spelled the way it sounds: {"Comedeez": "Comma deez"}). The captions keep the line as it is written.
+    A word is found whole, also when it starts or ends with a sign ("C++", "Dr.", ".NET"), and the way to say it
+    goes in exactly as typed, backslashes too."""
     for word, say in (p.get("say") or {}).items():
-        text = re.sub(r"\b" + re.escape(word) + r"\b", say, text, flags=re.I)
+        if not word.strip():
+            continue
+        text = re.sub(r"(?<!\w)" + re.escape(word) + r"(?!\w)", lambda _m, say=say: say, text, flags=re.I)
     return text
 
 
