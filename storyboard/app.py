@@ -1460,7 +1460,7 @@ def begin_project(pid):
         maker = voices.maker_state()["ready"]  # without it a recording is heard as it was recorded
         for s in narration_todo(p):
             if (maker if s.get("own") else read):
-                add_job(pid, s["id"], "voice")
+                add_job(pid, s["id"], "voice", if_unread=True)
                 n += 1
         if (p.get("music") or {}).get("on") and not p.get("soundtrack") and not pending(pid, None, "music"):
             add_job(pid, None, "music", compose=True)  # after the videos, before the movie is put together
@@ -1596,6 +1596,15 @@ def lips_tracks(line, parts, folder, stem):
     return names
 
 
+def line_unread(p, s):
+    """Does this shot's spoken line still have to be made: never read aloud, or changed since? (For a recording of your
+    own: not turned yet into the voice chosen for it.)"""
+    if s.get("own"):
+        return bool(s.get("own_as") and own_stale(s))
+    return bool((s.get("caption") or "").strip()) and (not s.get("voice") or s.get("voice_print") != voice_print(p, s)
+                                                       or not (media_dir(p["id"]) / s["voice"]).exists())
+
+
 def narration_todo(p, again=False):
     """The shots whose spoken line still has to be made: a narration line never read aloud or changed since, and a
     recording of your own still to be turned into the voice chosen for it (or all of them, again). A shot with your
@@ -1604,10 +1613,8 @@ def narration_todo(p, again=False):
     for s in p["shots"]:
         if pending(p["id"], s["id"], "voice"):
             continue
-        if s.get("own"):
-            if s.get("own_as") and (again or own_stale(s)):
-                todo.append(s)
-        elif (s.get("caption") or "").strip() and (again or not s.get("voice") or s.get("voice_print") != voice_print(p, s)):
+        has_line = s.get("own_as") if s.get("own") else (s.get("caption") or "").strip()
+        if again and has_line or line_unread(p, s):
             todo.append(s)
     return todo
 
@@ -1616,7 +1623,7 @@ def queue_narration(pid, again=False):
     """Queue the reading of every narration line that has not been read yet, or has changed since."""
     todo = narration_todo(P[pid], again)
     for s in todo:
-        add_job(pid, s["id"], "voice")
+        add_job(pid, s["id"], "voice", if_unread=not again)
     return len(todo)
 
 
@@ -2476,6 +2483,14 @@ def run_own_job(job):
 
 def run_job(job):
     if job["kind"] == "voice":
+        if job.get("if_unread"):
+            # Queued because the line was unread. A clip filmed to it since then (lip sync) has read it, and a second
+            # reading has other timing: the movie would play that one over a mouth that moves to the first.
+            with LOCK:
+                p = P[job["project"]]
+                _, s = find_shot(p, job["shot"])
+                if s is not None and not line_unread(p, s):
+                    return
         return run_voice_job(job)
     if job["kind"] == "movie":
         try:
@@ -3557,7 +3572,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError(st["maker"]["why"])
                     p.setdefault("narrator", {"on": False, "voice": "", "music": "medium"})["on"] = True
                     for s in todo:
-                        add_job(pid, s["id"], "voice")
+                        add_job(pid, s["id"], "voice", if_unread=not b.get("again"))
                     n = len(todo)
                     if not n:
                         raise ValueError("Every narration line has been read aloud already.")

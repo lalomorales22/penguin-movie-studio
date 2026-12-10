@@ -287,13 +287,14 @@ to `pip install` for the app itself.
   environment of its own and a few gigabytes, and is not built in.
 - Lip sync is new. It works best on a close-up of a face turned toward the camera: at the size LTX films here
   (896x512) the mouth of someone seen full length is a few pixels wide, and a big beard or mustache can hide it
-  altogether. In the first tests the mouth moved a little ahead of the words, by about a quarter of a second.
+  altogether. The video model moves the mouth a little ahead of the words (0.17 seconds in the middle over 28
+  clips), so the movie plays a line its clip was filmed to 0.12 seconds earlier than the model heard it.
   With several characters in a shot, the first one in its Who box is the one who speaks, and the video model can
   still move the wrong mouth; film it again, or leave only the speaker in the Who box. LTX sometimes writes
   made-up subtitles into a clip in which someone speaks, more so when the words it is given name them: it films
   here without a list of things to leave out, so "no subtitles" in a project's look asks for subtitles. The app
   therefore leaves the "no ..." parts of the look out of what it gives LTX. If a clip still has words on it, make
-  it again. A line a clip was filmed to plays 0.45 seconds into its shot. If the line before is still being said
+  it again. A line a clip was filmed to plays a third of a second into its shot. If the line before is still being said
   then, the two are heard together instead of the new one waiting. A line read again after its clip was filmed
   no longer fits the mouth, and the shot says so. The Wan models cannot listen to a line, so with them a shot is
   filmed as before.

@@ -45,6 +45,10 @@ MODEL = os.environ.get("STORYBOARD_VOICE_MODEL", "phonon")
 RATE = 24000
 LEVEL_DB = -18.0          # every line: the loudness (RMS) of the parts where something is said, in dB below full scale
 LEAD = 0.45               # in a movie, a line starts this long after its shot begins
+# LTX moves the mouth ahead of the sound it is given: 0.17 s in the middle over 28 clips (0.12 to 0.21), measured as
+# the movement of the inner lips against the loudness of the line. A real mouth is a little early too, so a line
+# its clip was filmed to plays this much earlier than where the video model heard it.
+LIPS_EARLY = 0.12
 GAP = 0.25                # and at least this long after the line before it has ended
 NOT_HERE = "The narrator's voice is not on this computer yet. Open Models and download Narrator voices."
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -263,8 +267,8 @@ def track(lines, total, wav):
     """One sound track of `total` seconds with the spoken lines on it. `lines` is a list of (when the shot begins,
     the line's file or None), or of (when the shot begins, the file, pinned). A line starts LEAD after its shot
     begins, or GAP after the line before it if that one is still being said: a long line runs on into the next shot
-    rather than being cut. A pinned line (its clip was filmed to it: lip sync) always starts LEAD after its shot
-    begins; if the line before is still being said then, the two are heard together. Returns [(start, end)] of the
+    rather than being cut. A pinned line (its clip was filmed to it: lip sync) always starts LEAD - LIPS_EARLY after
+    its shot begins; if the line before is still being said then, the two are heard together. Returns [(start, end)] of the
     lines that are on the track."""
     n = int(total * RATE)
     buf = array.array("h", bytes(2 * n))
@@ -274,7 +278,7 @@ def track(lines, total, wav):
         if a is None or not len(a):
             continue
         pinned = bool(pinned and pinned[0])
-        start = begins + LEAD if pinned else max(begins + LEAD, free_from)
+        start = begins + LEAD - LIPS_EARLY if pinned else max(begins + LEAD, free_from)
         k = int(start * RATE)
         if k >= n:
             break
