@@ -1440,6 +1440,13 @@ def song_slice(src, dst, start, seconds):
         j = k0 + k
         if 0 <= j < len(a):
             out[k] = a[j]
+    # A sung verse split from the music is often far quieter than a line read aloud, and the lips follow a quiet
+    # voice only weakly: the slice is raised so its loudest moment is as loud as a spoken line's (at most 4 times)
+    peak = max((abs(x) for x in out), default=0)
+    if peak:
+        gain = min(4.0, 23000 / peak)
+        if gain > 1.05:
+            out = array.array("h", (max(-32768, min(32767, int(x * gain))) for x in out))
     voices.save(out, dst)
 
 
