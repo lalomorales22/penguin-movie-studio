@@ -94,8 +94,22 @@ def listen(src, out_dir, ffmpeg, stage=None, language=None, log=print):
     log("".join(err)[-3000:])
     if proc.returncode != 0 or not answer.get("ok"):
         raise RuntimeError(answer.get("error") or "The song could not be listened to.")
-    words = json.loads((out_dir / "words.json").read_text())
+    words = in_order(json.loads((out_dir / "words.json").read_text()))
     return words, float(answer.get("seconds") or 0)
+
+
+def in_order(words):
+    """Whisper now and then puts a stray word far from where it was sung (a "Bye." 10 seconds after the next line
+    starts): leave those out, so the words run in time order."""
+    out = []
+    for i, w in enumerate(words):
+        nxt = words[i + 1]["start"] if i + 1 < len(words) else None
+        if nxt is not None and w["start"] > nxt + 0.3:
+            continue
+        if out and w["start"] < out[-1]["start"]:
+            continue
+        out.append(w)
+    return out
 
 
 # ---------------------------------------------------------------- cutting the song into shots
@@ -104,7 +118,7 @@ def phrases(words, gap=0.45, longest=LONGEST - 0.3):
     """Words into phrases: a new phrase after a pause, after a word that ends a sentence when the phrase is long
     enough, or when the phrase would be longer than a clip."""
     out = []
-    for w in words:
+    for w in in_order(words):
         cur = out[-1] if out else None
         if (cur is None or w["start"] - cur["end"] >= gap or w["end"] - cur["start"] > longest * 2
                 or (cur["text"].endswith((".", "!", "?")) and cur["end"] - cur["start"] >= 1.5)):
