@@ -401,6 +401,14 @@ function renderHome() {
   const upd = () => { $('#isum').textContent = ideaSummary(); };
   const start = async begin => {
     draft.idea = $('#idea').value;
+    const songFile = SONG_KINDS.includes(draft.kind) && $('#isong') && $('#isong').files[0];
+    if (songFile) {  // the shots are cut to the song (or voiceover), then the script writer fills them in
+      const r = await act('/api/idea', { idea: draft.idea, kind: draft.kind, shape: draft.shape, model: draft.model || '', from_song: true });
+      if (!r || !r.id) return;
+      draft.idea = ''; go('project', r.id);
+      await sendSong(r.id, songFile, begin);
+      return;
+    }
     if (!draft.idea.trim()) { toast('Say what the movie is about first.'); $('#idea').focus(); return; }
     const r = await act('/api/idea', { idea: draft.idea, kind: draft.kind, seconds: draft.seconds, shot_seconds: draft.shot, shape: draft.shape, model: draft.model || '', music: draft.music || '', begin });
     if (r && r.id) { draft.idea = ''; go('project', r.id); }
@@ -427,13 +435,16 @@ function renderHome() {
       h('p', { class: 'sub' }, 'One idea in, one finished movie out. You can read and change the script before anything is made.'),
       h('textarea', { id: 'idea', rows: 3, maxlength: 4000, placeholder: 'A lonely lighthouse keeper finds a baby dragon washed up on the rocks and teaches it to light the lamp', oninput: e => draft.idea = e.target.value }, draft.idea),
       h('div', { class: 'line' }, 'I want a',
-        h('select', { onchange: e => { draft.kind = e.target.value; } }, opt(Object.entries(ST.kinds).map(([k, v]) => [k, v.label.toLowerCase()]), draft.kind)),
+        h('select', { onchange: e => { draft.kind = e.target.value; const l = $('#isongline'); if (l) l.style.display = SONG_KINDS.includes(draft.kind) ? '' : 'none'; } }, opt(Object.entries(ST.kinds).map(([k, v]) => [k, v.label.toLowerCase()]), draft.kind)),
         'about', h('select', { onchange: e => { draft.seconds = +e.target.value; upd(); } }, opt(LENGTHS, draft.seconds)), 'long,',
         h('select', { onchange: e => { draft.shape = e.target.value; upd(); } }, opt(Object.entries(ST.shapes), draft.shape)), ', with',
         h('select', { onchange: e => { draft.shot = +e.target.value; upd(); } }, opt([[3, '3-second'], [5, '5-second'], [10, '10-second']], draft.shot)), 'shots.'),
       h('div', { class: 'line' }, 'Music for it:',
         h('select', { disabled: ST.music.ready === false, onchange: e => { draft.music = e.target.value; upd(); } }, opt([['', 'none'], ...ST.music.styles.map(([k, l]) => [k, l.toLowerCase()])], draft.music || '')),
         h('span', { class: 'dim', style: 'font-size:13.5px' }, ST.music.ready === false ? ST.music.why : 'Claude writes it to fit the movie once the videos are done.')),
+      h('div', { class: 'line', id: 'isongline', style: SONG_KINDS.includes(draft.kind) ? '' : 'display:none' },
+        'From my own song or voiceover (optional):', h('input', { type: 'file', id: 'isong', accept: '.mp3,.m4a,.wav,.aac,.flac,.ogg,audio/*' }),
+        h('span', { class: 'dim', style: 'font-size:13.5px' }, 'The words are written down and the shots are cut to it. Its length decides the length.')),
       h('div', { class: 'sum', id: 'isum' }, ideaSummary()),
       h('div', { class: 'go' },
         h('button', { class: 'primary big', disabled: noWriter, onclick: () => start(true) }, 'Begin: make the whole movie'),
@@ -499,6 +510,7 @@ function renderProject(p) {
   (p.cast || []).forEach((c, i) => { setIfIdle($(`[data-cn="${i}"]`), c.name || ''); setIfIdle($(`[data-cl="${i}"]`), c.look || ''); });
   patchCast(p);
   patchMusic(p);
+  patchSong(p);
   const est = ST.estimates[p.shape], left = leftToMake(p, est, fast);
   const mine = ST.jobs.filter(j => j.project === p.id && ['waiting', 'running'].includes(j.status));
   const total = p.shots.reduce((a, s) => a + ((s.text || '').trim() ? (s.seconds || 5) : 0), 0);
@@ -581,6 +593,17 @@ function buildProject(p, unit) {
       h('button', { class: 'small', onclick: async () => { const r = await act(`/api/export/${p.id}/book`); if (r) toast('Storybook saved. Open index.html, then File → Print to make a PDF.'); } }, 'Make a storybook'),
       h('button', { class: 'small ghost', onclick: () => act(`/api/project/${p.id}/reveal`) }, 'Open folder'),
       h('button', { class: 'small ghost danger', style: 'margin-left:auto', onclick: async () => { if (confirm(`Delete “${p.name}”? It is moved to the Storyboard trash folder, not erased.`)) { await act(`/api/project/${p.id}/delete`); go('home'); } } }, 'Delete project')),
+    SONG_KINDS.includes(p.kind) && h('div', { class: 'field songbox' },
+      h('label', { class: 'lbl' }, p.kind === 'music' ? 'Your song: the shots are cut to it and the singer’s lips move with it' : 'Your voiceover: the shots are cut to it, and someone on screen can say it'),
+      h('div', { id: 'songnow', class: 'dim', style: 'font-size:13.5px' }),
+      h('div', { class: 'mrow' },
+        h('button', { class: 'small', id: 'songpick', onclick: () => $('#songfile').click() }, p.song ? 'Use another file (the shots are cut again)' : 'Choose the sound file'),
+        h('label', { class: 'chk', style: 'margin:0' }, h('input', { type: 'checkbox', id: 'songbegin' }), 'then make the whole video')),
+      h('input', { type: 'file', id: 'songfile', accept: '.mp3,.m4a,.wav,.aac,.flac,.ogg,audio/*', style: 'display:none', onchange: async e => {
+        const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+        if (p.shots.some(s => (s.text || '').trim()) && !confirm(`Cut the ${u}s again to this file? The ${u}s here are replaced. Pictures and videos already made stay in the project folder.`)) return;
+        await sendSong(p.id, f, $('#songbegin').checked);
+      } })),
     h('div', { class: 'field musicbox' },
       h('label', { class: 'lbl' }, 'Music under the finished movie'),
       h('div', { id: 'musicnow' }),
@@ -927,6 +950,32 @@ function listenVoice() {
   if (voiceAudio) voiceAudio.pause();
   voiceAudio = new Audio('/api/voice/sample?voice=' + encodeURIComponent(v));
   voiceAudio.play().catch(() => toast('That voice could not be played.'));
+}
+// A song or voiceover of your own (music videos and commercials): it is listened to, written down and cut into shots.
+const SONG_KINDS = ['music', 'commercial'];
+async function sendSong(pid, f, begin) {
+  toast('Sending the file…');
+  const r = await fetch(`/api/project/${pid}/song`, { method: 'POST', headers: { 'X-Storyboard': '1', 'X-Filename': encodeURIComponent(f.name), 'X-Begin': begin ? '1' : '0' }, body: f });
+  const j = await r.json().catch(() => ({}));
+  toast(r.ok ? 'Got it. Listening to it now: the voice is taken apart from the music and the words are written down.' : (j.error || 'That did not work.'));
+  poll();
+}
+function patchSong(p) {
+  const box = $('#songnow'); if (!box) return;
+  const so = p.song || {}, job = ST.jobs.filter(j => j.project === p.id && j.kind === 'listen').pop();
+  const live = job && ['waiting', 'running'].includes(job.status);
+  const sig = [so.file || '', so.state || '', so.lyrics || '', job ? job.status + (job.phase || '') : '', p.script_error || ''].join('|');
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  const pick = $('#songpick'); if (pick) pick.disabled = !!live;
+  box.className = job && job.status === 'failed' ? 'bad' : 'dim';
+  const songShots = p.shots.filter(s => s.song_at != null), lips = songShots.filter(s => s.lips).length;
+  box.replaceChildren(...(live ? [h('span', { class: 'spin' }), ' ', job.status === 'running' ? `${job.phase || 'Listening'}… ${about(job.remaining || 0)} left` : 'In the queue, next up.']
+    : job && job.status === 'failed' ? ["Didn't work: " + (job.error || 'unknown problem')]
+    : so.file ? [`“${so.name || 'Your file'}”, ${Math.round(so.seconds || 0)} seconds, cut into ${plural(songShots.length, 'shot')}` + (lips ? `, ${lips} of them lip synced` : '') + '.',
+        so.lyrics ? h('details', {}, h('summary', {}, 'The words as they were heard, with their times'), h('pre', {}, so.lyrics)) : '',
+        p.script_error ? h('div', { class: 'bad' }, 'The shots are cut, but what they show could not be written: ' + p.script_error + ' Write them yourself, or choose the file again.') : '']
+    : ['Choose an MP3 or other sound file. The voice is taken apart from the music, its words are written down with their times, and the shots are cut to them. Everything runs on this computer.']));
 }
 async function uploadMusic(pid, input) {
   const f = input.files[0]; if (!f) return;

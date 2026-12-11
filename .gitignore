@@ -3,6 +3,8 @@ ComfyUI/
 MODELS/
 # The voice maker (Seed-VC, its own Python and its models): installed by its kit on the Models page
 voice-engine/
+# The song tools (Demucs, Whisper and their own Python): set up the first time a song is listened to
+song-engine/
 *.safetensors
 *.gguf
 *.sft

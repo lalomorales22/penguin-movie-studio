@@ -57,6 +57,7 @@ import music  # the Music section (music.py and the music/ folder)
 import voices  # the narrator: a movie's lines spoken on this computer (voices.py)
 import captions  # words on the finished movie: captions and titles (captions.py)
 import scenes  # carrying a scene on from one shot into the next (scenes.py)
+import songs  # a song or voiceover of your own, made into shots (songs.py, song_worker.py)
 
 PORT = int(os.environ.get("STORYBOARD_PORT", "8777"))
 HERE = Path(__file__).resolve().parent
@@ -515,7 +516,7 @@ def calib_key(job):
         return None
     if job["kind"] == "music":
         return "music" if job.get("compose", True) and not job.get("song") else None
-    if job["kind"] in ("sfx", "voice"):
+    if job["kind"] in ("sfx", "voice", "listen"):
         return None
     if job_engine(job) in ("ltx", "wan14"):
         return "video_" + job_engine(job)
@@ -554,6 +555,9 @@ def estimate(kind, shape_key, seconds=3, fast=False, refs=0, engine=None):
 def estimate_job(job):
     if job["kind"] == "movie":
         return 30
+    if job["kind"] == "listen":  # measured on an M4: 32 seconds of song in 27 s; then the script, about 4 s a shot
+        p = P.get(job["project"]) or {}
+        return 120 + 2.5 * float((p.get("song") or {}).get("seconds") or 180)
     if job["kind"] == "music":  # composing is Claude's time and grows with the movie; recording the audio is seconds
         if not job.get("compose", True):
             return 25
@@ -1319,6 +1323,258 @@ def start_script(pid, model, total_seconds, shot_seconds, begin):
     return n
 
 
+# ---------------------------------------------------------------- a song (or voiceover) of your own, made into shots
+
+SONG_NOTES = {
+    "music": ("a music video for the song below", "the singer", "sings",
+              "Give the song a look and a story or a mood that fits its words. Between the shots of the singer, show "
+              "the world of the song. The music-only shots have no singing in them."),
+    "commercial": ("a commercial for the voiceover below", "the presenter", "says",
+                   "Hook the viewer in the first shot and end on the product or the message. Shots without words show "
+                   "the product, the place or the people it is for."),
+}
+
+
+def song_schema(n):
+    text = {"type": "string"}
+    return {
+        "type": "object",
+        "properties": {
+            "title": text, "look": text, "performer": text,
+            "characters": {"type": "array", "items": {
+                "type": "object", "properties": {"name": text, "appearance": text}, "required": ["name", "appearance"]}},
+            "shots": {"type": "array", "minItems": n, "maxItems": n, "items": {
+                "type": "object", "properties": {"who": {"type": "array", "items": text}, "picture": text,
+                                                 "motion": text, "on_screen": {"type": "boolean"}},
+                "required": ["who", "picture", "motion", "on_screen"]}},
+        },
+        "required": ["title", "look", "performer", "characters", "shots"],
+    }
+
+
+def song_messages(idea, kind, items):
+    what, who, verb, note = SONG_NOTES.get(kind, SONG_NOTES["music"])
+    rows = "\n".join(f"{k}. {x['seconds']:.1f} s: " + (f'{who} {verb} "{x["words"]}"' if x["words"] else "(music only)")
+                     for k, x in enumerate(items, 1))
+    system = ("You are a music video and commercial director and storyboard artist. You turn a song or a voiceover, "
+              "already cut into shots, into a shot list for AI picture and video generators. You answer with JSON only.")
+    user = f"""Write the storyboard for {what}. It is already cut into {len(items)} shots, timed to the sound:
+
+{rows}
+
+The idea: {idea or "(none given: take it from the words)"}
+
+{note}
+
+Return JSON with:
+- "title": a short title.
+- "look": one sentence giving the visual style of the whole video (the medium or art style, the lighting, the colour palette). It is added to every shot, so keep it general.
+- "performer": the name of the character who {verb} the words, exactly as in "characters".
+- "characters": every character or important object that appears in more than one shot, the performer first. For each one give "name" (one or two words) and "appearance": one sentence of plain visual facts only (what it is, age or size, build, colours, clothing, one distinctive feature). Write it so that it reads correctly after "<name> is". That exact sentence is pasted into every shot the character is in.
+- "shots": exactly {len(items)} items, in the order above. For each one:
+  - "who": the names of the characters visible in this shot, exactly as written in "characters".
+  - "on_screen": true when the performer is seen in this shot, facing the camera, and {verb} its words (lip sync). Only for shots with words. Use it for at least half of the shots with words.
+  - "picture": what the camera sees in the first frame, written for a picture generator: who is there, what they are doing, where they are, the framing and the time of day. 20 to 40 words. When "on_screen" is true, the performer's face is close to the camera and turned toward it (a close-up or a medium close-up), with the mouth clearly visible. Always call characters by their names. Do not describe what they look like again, and do not mention the art style.
+  - "motion": one sentence saying what moves during the shot and how the camera moves. One simple action. When "on_screen" is true, the performer {verb} the words to the camera.
+
+Rules: no text, captions or logos inside the pictures. Each shot is one continuous moment in one place."""
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def write_song_script(idea, kind, items, model=""):
+    """The script writer fills in the shots of a song: what each one shows. Returns title, look, cast, performer, shots."""
+    if not ensure_ollama():
+        raise ValueError("Ollama is not running and could not be started.")
+    refresh_text_models()
+    model = model or default_text_model()
+    if not model:
+        raise ValueError("There is no writing model on this computer yet. Open Models and download the Script writer.")
+    n = len(items)
+    body = {"model": model, "stream": False, "format": song_schema(n), "keep_alive": 0, "think": False,
+            "options": {"temperature": 0.8, "num_ctx": 16384, "num_predict": 700 + 240 * n},
+            "messages": song_messages(idea, kind, items)}
+    try:
+        res = ollama_call("/api/chat", body, timeout=2400)
+    except ValueError as e:
+        if "think" not in str(e).lower():
+            raise
+        body.pop("think")
+        res = ollama_call("/api/chat", body, timeout=2400)
+    raw = (res.get("message") or {}).get("content", "")
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        m = re.search(r"\{.*\}", raw, re.S)
+        if not m:
+            raise ValueError("The writing model did not return a script. Try again, or pick another model.")
+        data = json.loads(m.group(0))
+    cast = []
+    for c in data.get("characters") or []:
+        name, look = clean(c.get("name"), 40), clean(c.get("appearance"), 400)
+        if look.lower().startswith(name.lower() + " is "):
+            look = look[len(name) + 4:]
+        if name and look:
+            cast.append({"name": name, "look": look})
+    names = {c["name"].lower(): c["name"] for c in cast}
+    performer = names.get(clean(data.get("performer"), 40).lower()) or (cast[0]["name"] if cast else "")
+    shots = []
+    for x in (data.get("shots") or [])[:n]:
+        x = x if isinstance(x, dict) else {}
+        who = [names[w] for w in dict.fromkeys(clean(v, 40).lower() for v in (x.get("who") or [])) if w in names]
+        shots.append({"text": clean(x.get("picture"), 1500), "motion": clean(x.get("motion"), 600), "who": who,
+                      "on_screen": bool(x.get("on_screen"))})
+    while len(shots) < n:  # a model that stopped short: the shots it did not fill stay empty to write by hand
+        shots.append({"text": "", "motion": "", "who": [], "on_screen": False})
+    return {"title": clean(data.get("title"), 80), "look": clean(data.get("look"), 600), "cast": cast,
+            "performer": performer, "shots": shots}
+
+
+def song_slice(src, dst, start, seconds):
+    """`seconds` of the song's voice from `start` (before the song begins: silence), for one shot's lip sync."""
+    a = voices.load(src)
+    if a is None:
+        raise JobFailed("The song's voice could not be read back.")
+    rate, out = voices.RATE, array.array("h", bytes(2 * int(round(seconds * voices.RATE))))
+    k0 = int(round(start * rate))
+    for k in range(len(out)):
+        j = k0 + k
+        if 0 <= j < len(a):
+            out[k] = a[j]
+    voices.save(out, dst)
+
+
+def run_listen_job(job):
+    """Listen to the project's song (or voiceover): separate the voice, write down the words with their times, cut
+    the song into shots, have the script writer fill them in, and (when asked) begin the whole movie."""
+    with LOCK:
+        p = P[job["project"]]
+        mdir = media_dir(p["id"])
+        src = mdir / (p.get("song") or {}).get("file", "")
+        idea, kind, language = p.get("idea", ""), p.get("kind", "music"), (p.get("song") or {}).get("language")
+    if not src.is_file():
+        raise JobFailed("The song file is missing. Add it again.")
+    if not songs.ready():
+        job["stage"] = f"Setting up the song tools (once, about {songs.DOWNLOAD_GB:.0f} GB)"
+        try:
+            songs.install(lambda t: log("song tools:", t[-500:]))
+        except RuntimeError as e:
+            raise JobFailed(str(e))
+    stages = {"separating": "Taking the voice apart from the music", "transcribing": "Writing down the words"}
+    work = DATA / f"_listen_{job['id']}"
+    try:
+        try:
+            free_engine_memory()
+        except Exception:
+            pass
+        try:
+            words, total = songs.listen(src, work, FFMPEG, stage=lambda st: job.update(stage=stages.get(st, st)),
+                                        language=language, log=lambda t: log("song listener:", t))
+        except RuntimeError as e:
+            raise JobFailed(str(e))
+        stamp = int(time.time())
+        vocals, backing = f"song_voice_{stamp}.wav", f"song_music_{stamp}.wav"
+        shutil.move(str(work / "vocals.wav"), str(mdir / vocals))
+        shutil.move(str(work / "backing.wav"), str(mdir / backing))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    # the voice as the lip sync takes it (one channel, the narrator's rate): each lip-synced shot gets its slice
+    lips_src = mdir / f"song_voice_{stamp}_lips.wav"
+    r = subprocess.run([FFMPEG, "-y", "-v", "error", "-i", str(mdir / vocals), "-ac", "1", "-ar", str(voices.RATE),
+                        "-sample_fmt", "s16", str(lips_src)], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise JobFailed("The song's voice could not be prepared for lip sync: " + r.stderr[-200:])
+    plan = songs.plan(words, total, FPS)
+    if not plan:
+        raise JobFailed("The song seems to be empty.")
+    with LOCK:
+        p = P[job["project"]]
+        p["song"].update(voice=vocals, music=backing, words=words, seconds=round(total, 3), lyrics=songs.lyric_sheet(plan))
+        save_project(p)
+    # the script writer fills in the shots that start a new picture; a shot that carries on is the same scene
+    items = []
+    for x in plan:
+        if x["goes_on"] and items:
+            items[-1]["seconds"] += x["len"]
+        else:
+            items.append({"seconds": x["len"], "words": x["words"]})
+    script = None
+    if (S["settings"].get("text_model") or default_text_model()):
+        job["stage"] = f"Writing what the {len(items)} shots show"
+        try:
+            script = write_song_script(idea, kind, items, S["settings"].get("text_model") or "")
+        except Exception as e:  # the shots are still cut to the song: their pictures can be written by hand
+            log("song script failed:", e)
+            with LOCK:
+                P[job["project"]]["script_error"] = str(e) or "The shots could not be written."
+    with LOCK:
+        p = P[job["project"]]
+        if script:
+            p["name"] = script["title"] or p["name"]
+            p["style"] = script["look"] or p.get("style", "")
+            merge_cast(p, script["cast"], rewritten=True)
+            p.pop("script_error", None)
+        filled = iter(script["shots"]) if script else iter(())
+        shots, cur = [], None
+        for x in plan:
+            s = new_shot(p)
+            if not x["goes_on"]:
+                cur = next(filled, {"text": "", "motion": "", "who": [], "on_screen": x["sung"]})
+            sings = bool(x["sung"] and cur.get("on_screen"))
+            who = list(cur.get("who") or [])
+            if sings and script and script["performer"] and script["performer"] not in who:
+                who.insert(0, script["performer"])
+            s.update(text=cur.get("text", ""), motion=cur.get("motion", ""), who=who, caption=x["words"],
+                     seconds=songs.clip_seconds(x["len"]), start_from="previous" if x["goes_on"] else "picture",
+                     steady=True, song_at=round(x["at"], 4), song_len=round(x["len"], 4), lips=sings, camera="still" if sings else "")
+            if sings:  # its slice of the song's voice, which the mouth is filmed to (the movie plays the song itself)
+                name = f"{s['id']}_own_1_song.wav"
+                early = 1.0 / FPS if x["goes_on"] else 0.0  # a carried-on clip loses its first frame (scenes.carry_on)
+                song_slice(lips_src, mdir / name, x["at"] - early, s["seconds"] + 0.2)
+                s.update(own=name, owns=[name], own_seconds=s["seconds"], own_from="the song")
+            shots.append(s)
+        p["shots"] = shots
+        p["length"] = round(total, 3)
+        p["song"]["state"] = "done"
+        p.setdefault("music", {})["on"] = True
+        save_project(p)
+        begin = job.get("begin") and script
+    if begin:
+        try:
+            begin_project(job["project"])
+        except ValueError as e:
+            with LOCK:
+                P[job["project"]]["begin_error"] = str(e)
+                save_project(P[job["project"]])
+
+
+def song_upload(pid, raw, filename, begin=False, language=None):
+    """Your song (or voiceover) for a music video or commercial: it becomes the project's soundtrack, and a job
+    listens to it and cuts it into shots."""
+    ext = Path(filename or "").suffix.lower()
+    if ext not in AUDIO_EXT:
+        raise ValueError("Use a sound file: " + ", ".join(AUDIO_EXT))
+    if not raw:
+        raise ValueError("That file was empty.")
+    if len(raw) > 300_000_000:
+        raise ValueError("That file is too big (over 300 MB).")
+    with LOCK:
+        p = P[pid]
+        if any(j["project"] == pid and j["kind"] == "listen" and j["status"] in ("waiting", "running") for j in S["jobs"]):
+            raise ValueError("The song is already being listened to.")
+        name = f"soundtrack_{int(time.time())}{ext}"
+        media_dir(pid).mkdir(parents=True, exist_ok=True)
+        (media_dir(pid) / name).write_bytes(raw)
+        p["soundtrack"], p["soundtrack_name"] = name, Path(filename).name[:80]
+        p.setdefault("music", {})["current"] = "file"
+        p["song"] = {"file": name, "name": Path(filename).name[:80], "state": "listening",
+                     "language": language if language and re.match(r"^[a-z]{2,3}$", language) else None}
+        p.pop("script_error", None)
+        add_job(pid, None, "listen", front=True, begin=bool(begin))
+        save_project(p)
+        save_state()
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- the queue
 
 def job_label(job):
@@ -1327,6 +1583,8 @@ def job_label(job):
         return "(deleted project)"
     if job["kind"] == "movie":
         return f"Finished movie: {p['name']}"
+    if job["kind"] == "listen":
+        return f"Listening to the song: {p['name']}"
     if job["kind"] == "music":
         return ("Music: " if job.get("compose", True) else "Music from the studio: ") + p["name"]
     if job["kind"] == "ref":
@@ -1575,7 +1833,7 @@ def wants_lips(p, s):
     return bool(s.get("own")) or (bool(s.get("speaker")) and bool((s.get("caption") or "").strip()))
 
 
-def lips_tracks(line, parts, folder, stem):
+def lips_tracks(line, parts, folder, stem, lead=None):
     """A shot's spoken line as the video model hears it, one sound file per part of the clip: silence, then the line
     from voices.LEAD seconds after the shot begins (where the finished movie plays a line it was filmed to), then
     silence to the part's end. Part n starts where the parts before it end (the join drops the frame they share)."""
@@ -1584,7 +1842,7 @@ def lips_tracks(line, parts, folder, stem):
         raise JobFailed("The spoken line of this shot could not be read back, so the lips cannot be fitted to it.")
     total = (sum(parts) * FPS + 1) / FPS
     full = array.array("h", bytes(2 * int(round(total * voices.RATE))))
-    k = int(round(voices.LEAD * voices.RATE))
+    k = int(round((voices.LEAD if lead is None else lead) * voices.RATE))
     piece = a[:max(0, len(full) - k)]
     full[k:k + len(piece)] = piece
     names, at = [], 0
@@ -1601,6 +1859,8 @@ def line_unread(p, s):
     own: not turned yet into the voice chosen for it.)"""
     if s.get("own"):
         return bool(s.get("own_as") and own_stale(s))
+    if s.get("song_at") is not None:  # a shot of a song of your own: its words are the song's, never read aloud
+        return False
     return bool((s.get("caption") or "").strip()) and (not s.get("voice") or s.get("voice_print") != voice_print(p, s)
                                                        or not (media_dir(p["id"]) / s["voice"]).exists())
 
@@ -1714,12 +1974,14 @@ def blocked(job):
     if not p:
         return "The project was deleted."
     if job["kind"] == "movie":
-        if any(j["project"] == p["id"] and j["kind"] in ("image", "video", "music", "sfx", "voice") and j["status"] in ("waiting", "running")
+        if any(j["project"] == p["id"] and j["kind"] in ("image", "video", "music", "sfx", "voice", "listen") and j["status"] in ("waiting", "running")
                for j in S["jobs"]):
             return "wait"
         return None if any(s.get("video") for s in p["shots"]) else "There are no finished videos to join."
     if job["kind"] == "music":
         return None if any((s.get("text") or "").strip() for s in p["shots"]) else "There are no shots to write music for."
+    if job["kind"] == "listen":
+        return None
     if job["kind"] == "ref":
         c = find_cast(p, job.get("cast"))
         if c is None:
@@ -1881,7 +2143,8 @@ def lips_sentence(p, s):
     """Who speaks the shot's line, and the words; then who answers, and how, when the shot has an answer."""
     first, second = talkers(p, s)
     words = " ".join((s.get("caption") or "").split())
-    out = f'{first} speaks, saying: "{words}"' if words else f"{first} speaks."   # (a recording of your own may have no words written)
+    verb = "sings" if s.get("song_at") is not None and p.get("kind") == "music" else "speaks"  # a music video's singer
+    out = f'{first} {verb}, saying: "{words}"' if words else f"{first} {verb}."   # (a recording of your own may have no words written)
     reply = reply_of(s)
     if reply:
         out += f' Then {second} answers, saying: "{reply}"'
@@ -1894,8 +2157,12 @@ def shot_seed(p, s, key):
     return (int(p.get("seed") or 1) + 1000 * len(s.get(key, []))) % (2 ** 48)
 
 
-def last_frame(video_path, out_path):
-    r = subprocess.run([FFMPEG, "-y", "-v", "error", "-sseof", "-1", "-i", str(video_path), "-update", "1",
+def last_frame(video_path, out_path, at=None):
+    """The clip's last frame, or (at: seconds) the last frame shown before that time: where a shot cut to the length
+    of its part of a song ends in the movie."""
+    seek = ["-sseof", "-1"] if at is None else ["-ss", f"{max(0.0, at - 1.5 / FPS):.4f}"]
+    one = [] if at is None else ["-frames:v", "1"]
+    r = subprocess.run([FFMPEG, "-y", "-v", "error", *seek, "-i", str(video_path), "-update", "1", *one,
                         "-q:v", "1", str(out_path)], capture_output=True, text=True)
     if r.returncode != 0 or not out_path.exists():
         raise JobFailed("Could not read the last frame of the previous video. " + r.stderr[-200:])
@@ -2507,6 +2774,8 @@ def run_job(job):
         return run_music_job(job)
     if job["kind"] == "sfx":
         return run_sfx_job(job)
+    if job["kind"] == "listen":
+        return run_listen_job(job)
     why = why_no("video" if job["kind"] == "video" else "picture")
     if why:  # say it in plain words before the engine answers with a list of file names
         raise JobFailed(why)
@@ -2537,7 +2806,7 @@ def run_job(job):
             if src == "picture" and s.get("image"):
                 src_image = ("copy", mdir / s["image"])
             elif src == "previous" and i > 0 and p["shots"][i - 1].get("video"):
-                src_image = ("frame", mdir / p["shots"][i - 1]["video"])
+                src_image = ("frame", mdir / p["shots"][i - 1]["video"], p["shots"][i - 1].get("song_len"))
     prefix = f"storyboard/{job['id']}"
     leftovers = []  # temporary files to remove whatever happens
     input_dir = COMFY_DIR / "input"
@@ -2561,8 +2830,8 @@ def run_job(job):
                 leftovers.append(input_dir / start_name)
                 if src_image[0] == "copy":
                     shutil.copyfile(src_image[1], input_dir / start_name)
-                else:
-                    last_frame(src_image[1], input_dir / start_name)
+                else:  # (a shot of a song ends in the movie where its part of the song ends: carry on from there)
+                    last_frame(src_image[1], input_dir / start_name, src_image[2])
             parts = split_seconds(job["seconds"])
             lines = []
             if job.get("lips"):  # lip sync: the line is read first (in a second or two) if it is not read as it is now
@@ -2582,7 +2851,9 @@ def run_job(job):
                     if s is None:
                         raise JobFailed("The shot was deleted while this was being made.")
                     job["lips_voice"] = own or s["voice"]
-                lines = lips_tracks(mdir / job["lips_voice"], parts, input_dir, f"storyboard_{job['id']}")
+                # a shot of a song: its slice of the voice starts with the clip (the movie plays the song itself)
+                lines = lips_tracks(mdir / job["lips_voice"], parts, input_dir, f"storyboard_{job['id']}",
+                                    lead=0.0 if s.get("song_at") is not None else None)
                 leftovers += [input_dir / x for x in lines]
             made = []
             for n, part in enumerate(parts):
@@ -2893,7 +3164,10 @@ def export_movie(pid):
         sfx = [mdir / s["sfx"] if sounds.get("on") and s.get("sfx") and (mdir / s["sfx"]).exists() else None for s in used]
         narrator = dict(p.get("narrator") or {})
         # what is said over each shot, and how long: its own recording, or its line read aloud (heard)
-        spoken_lines = [heard(p, s, mdir) for s in used]
+        # (a shot of a song of your own says nothing of its own: the song plays under the whole movie)
+        spoken_lines = [heard(p, s, mdir) if s.get("song_at") is None else (None, None) for s in used]
+        # a shot of a song is cut to its part of the song, to the frame; any other shot is as long as its clip
+        cut = [s.get("song_len") for s in used]
         said = [f for f, _ in spoken_lines]
         # a line whose clip was filmed to it (lip sync) starts exactly where the mouth expects it
         pinned = [bool(v) and s.get("lips_video") == s.get("video") for s, v in zip(used, said)]
@@ -2914,6 +3188,7 @@ def export_movie(pid):
     listing = out_dir / "_join.txt"
     # (forward slashes in the names: ffmpeg takes those on every system, and a backslash means something in this list)
     listing.write_text("".join("file '" + c.as_posix().replace("'", "'\\''") + "'\n" for c in clips))
+    lengths = [x or media_seconds(c) for c, x in zip(clips, cut)]
     # Words on the picture: the narration lines as captions (when the project's Captions switch is on) and the
     # titles of the shots. They are drawn as see-through pictures (captions.py) and laid over the movie in the
     # same pass that joins it, so the picture is still encoded only once.
@@ -2921,8 +3196,8 @@ def export_movie(pid):
     if (caps["on"] and any(x["caption"].strip() for x in lines)) or any(x["title"].strip() for x in lines):
         try:
             at = 0.0
-            for x, clip in zip(lines, clips):
-                x["begin"], x["seconds"] = at, media_seconds(clip)
+            for x, d in zip(lines, lengths):
+                x["begin"], x["seconds"] = at, d
                 at += x["seconds"]
             size = scenes.video_size(clips[0]) or SHAPES[shape if shape in SHAPES else "wide"]["video"]
             words = captions.render(captions.events(lines, caps, size, at), caps, size, work)
@@ -2930,15 +3205,16 @@ def export_movie(pid):
             log(f"captions: they could not be drawn ({e})")
             words = []
     sizes = [clip_size(c) for c in clips]
-    if len(set(sizes)) > 1 and sizes[0]:
+    if (len(set(sizes)) > 1 or any(cut)) and sizes[0]:
         # Clips filmed by different video models differ in size: bring every one to the size of the first,
-        # join them in the filter, then lay the words over the joined picture.
+        # join them in the filter, then lay the words over the joined picture. (Here too the shots of a song are
+        # cut to their part of it, to the frame.)
         w, h = sizes[0]
         cmd = [FFMPEG, "-y", "-v", "error"]
         for c in clips:
             cmd += ["-i", str(c)]
         chain = "".join(f"[{n}:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps={FPS},"
-                        f"setpts=PTS-STARTPTS[v{n}];" for n in range(len(clips)))
+                        + (f"trim=end_frame={round(cut[n] * FPS)}," if cut[n] else "") + f"setpts=PTS-STARTPTS[v{n}];" for n in range(len(clips)))
         chain += "".join(f"[v{n}]" for n in range(len(clips))) + f"concat=n={len(clips)}:v=1:a=0[joined]"
         extra, over, last = captions.overlay(words, len(clips), FPS, source="[joined]") if words else ([], "", "[joined]")
         r = subprocess.run(cmd + extra + ["-filter_complex", chain + (";" + over if over else ""), "-map", last, "-an",
@@ -2966,9 +3242,9 @@ def export_movie(pid):
         if any(said):
             # The narration: every line starts just after its own shot begins, on one track as long as the movie.
             begins, at = [], 0.0
-            for clip in clips:
+            for d in lengths:
                 begins.append(at)
-                at += media_seconds(clip)
+                at += d
             spoken = out.with_name(out.stem + "_narration.wav")
             spans = voices.track(list(zip(begins, said, pinned)), length, spoken)
             if spans:
@@ -2988,8 +3264,7 @@ def export_movie(pid):
             # The sounds of the shots: each one starts with its own shot and is faded at both ends.
             louder = 20 * math.log10(SOUND_LEVELS.get(sounds.get("level"), SOUND_LEVELS["medium"]) / SOUND_LEVELS["medium"])
             at, beds = 0.0, []
-            for clip, f in zip(clips, sfx):
-                d = media_seconds(clip)
+            for d, f in zip(lengths, sfx):
                 if f:
                     n, fade = (len(cmd) - 4) // 2, min(0.3, d / 4)  # the number of this input: the picture is 0
                     cmd += ["-i", str(f)]
@@ -3222,6 +3497,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(models.handle_post(self, path, json.loads(raw.decode() or "{}") if raw else {}))
             if re.match(r"^/api/project/[A-Za-z0-9]+/soundtrack$", path):
                 return self.send_json(self.soundtrack(path.split("/")[3], raw))
+            m = re.match(r"^/api/project/([A-Za-z0-9]+)/song$", path)
+            if m:  # your song or voiceover, to be listened to and cut into shots (a music video or a commercial)
+                if m.group(1) not in P:
+                    raise ValueError("That project no longer exists.")
+                return self.send_json(song_upload(m.group(1), raw, unquote(self.headers.get("X-Filename") or ""),
+                                                  begin=self.headers.get("X-Begin") == "1",
+                                                  language=(self.headers.get("X-Language") or "").strip().lower() or None))
             m = re.match(r"^/api/project/([A-Za-z0-9]+)/cast/([A-Za-z0-9]+)/picture$", path)
             if m:
                 return self.send_json(self.cast_picture(m.group(1), m.group(2), raw))
@@ -3375,7 +3657,7 @@ class Handler(BaseHTTPRequestHandler):
 
             if what == "idea":  # prompt to movie: make a project and let the writing model fill it in
                 idea = str(b.get("idea") or "").strip()[:4000]
-                if not idea:
+                if not idea and not b.get("from_song"):  # (a song's own words can be the whole idea)
                     raise ValueError("Say what the movie is about first.")
                 kind = b.get("kind") if b.get("kind") in KINDS else "movie"
                 shape = b.get("shape") if b.get("shape") in SHAPES else "wide"
@@ -3385,11 +3667,17 @@ class Handler(BaseHTTPRequestHandler):
                 total = max(shot_seconds, min(600, int(b.get("seconds") or 30)))
                 if b.get("begin"):  # say now what is missing, not after the script has been written
                     need_models("picture", "video")
-                p = new_project(" ".join(idea.split()[:6])[:60] or "New movie", kind, shape)
+                p = new_project(" ".join(idea.split()[:6])[:60] or ("New music video" if kind == "music" else "New movie"), kind, shape)
                 p["idea"], p["make_videos"] = idea, True
                 style = b.get("music") if b.get("music") in MUSIC_STYLES else ""
                 p["music"] = {"on": bool(style), "style": style or "film", "note": ""}
                 P[p["id"]] = p
+                if b.get("from_song"):  # the page sends the song next (/song): the shots are cut to it, then written
+                    p["music"]["on"] = True
+                    if b.get("model"):
+                        S["settings"]["text_model"] = str(b["model"])[:200]
+                    save_project(p)
+                    return {"id": p["id"], "shots": 0}
                 save_project(p)
                 n = start_script(p["id"], str(b.get("model") or ""), total, shot_seconds, bool(b.get("begin")))
                 return {"id": p["id"], "shots": n}

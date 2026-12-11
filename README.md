@@ -34,6 +34,19 @@ movie is put together, the line plays exactly where the mouth expects it. A box 
 off for a shot whose speaker is off screen: the line is then heard over whoever is in the picture, which makes a
 good reaction shot.
 
+**Music videos and commercials from your own song or voiceover.** For a music video or a commercial, choose a
+sound file (an MP3 of your song, or a commercial's voiceover) on the Movies page or in the project's "Your song"
+box. The app listens to it on this computer: Demucs takes the voice apart from the music, Whisper writes down
+every word with its time, and the song is cut into shots to the frame. Every sung (or spoken) phrase becomes a
+shot that starts just before it, phrases sung close together share a shot of up to 5 seconds, a longer one goes
+on in the next shot (carried on from its last frame), and the music between them gets shots of its own. The
+script writer is then given the words and the length of every shot, and writes what each one shows and in which
+of them the singer (or presenter) is seen singing to the camera. Those shots are filmed to their slice of the
+voice, so the lips move with the song. The finished movie plays your file itself under the picture, exactly as
+it is, and its length is the song's. The first time, the song tools set themselves up (about 2 GB, once), in a
+folder of their own, `song-engine/`. Singing is harder to lip sync than speech: long held notes and fast words
+may look less exact than a spoken line.
+
 **Conversations in one shot.** When a shot has more than one character, "Said by" chooses which of them says the
 line (otherwise it is the first name in the shot's Who box). The line can also have an answer: type it in the box
 below the line, choose its voice and who answers. The two are read one after the other into one recording with a
@@ -230,6 +243,11 @@ mode is for.
   the Python packages it needs from pypi.org (each at a fixed version), and four models from Hugging Face (each at
   a fixed revision). After that it works offline: your recordings and your voices never leave the computer.
 
+- **The song tools.** The first time a song or voiceover is listened to, the song tools set themselves up: their
+  Python packages from pypi.org (each at a fixed version, through uv), Demucs's htdemucs model from Meta's
+  server, and Whisper large-v3-turbo from Hugging Face. About 2 GB, once. After that, listening works offline:
+  your song never leaves the computer.
+
 A song with singing and the sounds of each shot are made entirely on your computer: the words and the
 descriptions are written by the local writing model, and nothing about them is sent anywhere. The narrator
 speaks on your computer as well: the lines never leave it.
@@ -248,6 +266,8 @@ run code, so do not expose it to a network.
 | `storyboard/voices.py` | The narrator and the characters' voices: asks the voice model for a spoken line, evens out its loudness, and lays the lines on one track (a line a clip was filmed to starts exactly where the mouth expects it). Also your own recordings and your own voices, and the conversation with the voice maker. |
 | `storyboard/voice_engine.py` | The voice maker's own program: it runs in the voice maker's Python, not the app's, and turns a line into one of your voices with Seed-VC. It also lists exactly what the voice maker's kit installs. |
 | `voice-engine/` | The voice maker once its kit is installed: its Python, Seed-VC and its models. Not in the repository. Your voices themselves are kept in `storyboard/data/voices/mine`. |
+| `storyboard/songs.py`, `storyboard/song_worker.py` | Your own song or voiceover made into shots: sets up the song tools, listens (the worker runs in the song tools' own Python), and cuts the song into shots to the frame. |
+| `song-engine/` | The song tools once they are set up: their Python, Demucs and Whisper. Not in the repository. |
 | `storyboard/captions.py` | Words on the movie: draws captions and titles, times them to the shots and the narrator, and writes the .srt file. |
 | `storyboard/scenes.py` | Carrying a scene on from one shot into the next: drops the doubled frame at the join and keeps the light steady. |
 | `storyboard/models.py`, `storyboard/models.html` | The Models section: kits, the downloader, and which file each job uses. |
@@ -358,6 +378,9 @@ its own terms:
   temple blocks by Ethan Winer, copyright 2002; drumline percussion by Michael Schorsch, copyright 2016. The
   orchestral and hand percussion: [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) by
   Versilian Studios, CC0 (public domain).
+- The song tools, set up the first time a song is listened to: [Demucs](https://github.com/facebookresearch/demucs)
+  by Meta (MIT, its htdemucs model too) and [Whisper](https://huggingface.co/openai/whisper-large-v3-turbo) by OpenAI
+  (MIT), run with PyTorch and Transformers. They are installed in `song-engine/`, not in this repository.
 - Songs with singing (an extra kit): [ACE-Step 1.5](https://huggingface.co/ACE-Step/Ace-Step1.5), Apache 2.0.
 - The sounds of each shot (an extra kit): Stable Audio 3 by Stability AI, under the
   [Stability AI Community License](https://stability.ai/community-license): free for personal use, and
