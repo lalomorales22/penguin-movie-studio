@@ -1327,15 +1327,17 @@ def start_script(pid, model, total_seconds, shot_seconds, begin):
 
 SONG_NOTES = {
     "music": ("a music video for the song below", "the singer", "sings",
-              "Give the song a look and a story or a mood that fits its words. Between the shots of the singer, show "
-              "the world of the song. The music-only shots have no singing in them."),
+              "Give the song a look and a story that fits its words and the idea. The STORY shots tell that story, a "
+              "different moment each time, building from the start of the song to its end; show the idea happening, "
+              "not only a mood."),
     "commercial": ("a commercial for the voiceover below", "the presenter", "says",
-                   "Hook the viewer in the first shot and end on the product or the message. Shots without words show "
-                   "the product, the place or the people it is for."),
+                   "Hook the viewer in the first shot and end on the product or the message. The STORY shots show the "
+                   "product, the place or the people it is for."),
 }
 
 
 def song_schema(n):
+    """n: the number of STORY shots (the shots of the singer are put together from "places")."""
     text = {"type": "string"}
     return {
         "type": "object",
@@ -1343,55 +1345,85 @@ def song_schema(n):
             "title": text, "look": text, "performer": text,
             "characters": {"type": "array", "items": {
                 "type": "object", "properties": {"name": text, "appearance": text}, "required": ["name", "appearance"]}},
+            "places": {"type": "array", "minItems": 2, "maxItems": SONG_PLACES, "items": text},
             "shots": {"type": "array", "minItems": n, "maxItems": n, "items": {
                 "type": "object", "properties": {"who": {"type": "array", "items": text}, "picture": text,
-                                                 "motion": text, "on_screen": {"type": "boolean"}},
-                "required": ["who", "picture", "motion", "on_screen"]}},
+                                                 "motion": text},
+                "required": ["who", "picture", "motion"]}},
         },
-        "required": ["title", "look", "performer", "characters", "shots"],
+        "required": ["title", "look", "performer", "characters", "places", "shots"],
     }
+
+
+SONG_PLACES = 5  # at most this many places the singer sings in, each for a stretch of the song
+
+
+def song_rows(items):
+    """The STORY shots as the script writer reads them, numbered in order, with the words heard over each one."""
+    rows = []
+    for k, x in enumerate((x for x in items if not x.get("on_camera")), 1):
+        rows.append(f"{k}. {x['seconds']:.1f} s: " + (f'over the words "{x["words"]}"' if x["words"] else "music only"))
+    return "\n".join(rows)
 
 
 def song_messages(idea, kind, items):
     what, who, verb, note = SONG_NOTES.get(kind, SONG_NOTES["music"])
-    rows = "\n".join(f"{k}. {x['seconds']:.1f} s: " + (f'{who} {verb} "{x["words"]}"' if x["words"] else "(music only)")
-                     for k, x in enumerate(items, 1))
+    n = sum(1 for x in items if not x.get("on_camera"))
+    words = " / ".join(dict.fromkeys(x["words"] for x in items if x["words"]))
     system = ("You are a music video and commercial director and storyboard artist. You turn a song or a voiceover, "
               "already cut into shots, into a shot list for AI picture and video generators. You answer with JSON only.")
-    user = f"""Write the storyboard for {what}. It is already cut into {len(items)} shots, timed to the sound:
+    user = f"""Write the storyboard for {what}.
 
-{rows}
+The words: {words or "(none)"}
 
 The idea: {idea or "(none given: take it from the words)"}
+
+Between the shots of {who} {verb[:-1]}ing to the camera, which are already planned, come {n} STORY shots, in this order:
+
+{song_rows(items)}
 
 {note}
 
 Return JSON with:
 - "title": a short title.
 - "look": one sentence giving the visual style of the whole video (the medium or art style, the lighting, the colour palette). It is added to every shot, so keep it general.
-- "performer": the name of the character who {verb} the words, exactly as in "characters".
-- "characters": every character or important object that appears in more than one shot, the performer first. For each one give "name" (one or two words) and "appearance": one sentence of plain visual facts only (what it is, age or size, build, colours, clothing, one distinctive feature). Write it so that it reads correctly after "<name> is". That exact sentence is pasted into every shot the character is in.
-- "shots": exactly {len(items)} items, in the order above. For each one:
-  - "who": the names of the characters visible in this shot, exactly as written in "characters".
-  - "on_screen": true when the performer is seen in this shot, facing the camera, and {verb} its words (lip sync). Only for shots with words. Use it for at least half of the shots with words.
-  - "picture": what the camera sees in the first frame, written for a picture generator: who is there, what they are doing, where they are, the framing and the time of day. 20 to 40 words. When "on_screen" is true, the performer's face is close to the camera and turned toward it (a close-up or a medium close-up), with the mouth clearly visible. Always call characters by their names. Do not describe what they look like again, and do not mention the art style.
-  - "motion": one sentence saying what moves during the shot and how the camera moves. One simple action. When "on_screen" is true, the performer {verb} the words to the camera.
+- "performer": the first name of {who}, exactly as in "characters".
+- "characters": the people (or creatures) who appear in more than one shot, {who} first, with a first name. Only people or creatures: objects, places and effects are described in each shot's "picture" instead. For each one give "name" (one or two words) and "appearance": one sentence of plain visual facts only (age, build, hair, clothing, one distinctive feature), taken from the idea when it describes them. Write it so that it reads correctly after "<name> is". That exact sentence is pasted into every shot the character is in.
+- "places": 2 to {SONG_PLACES} places where {who} {verb} to the camera, in the order of the song (the first for its start, the last for its end), following the story. Each one is a short phrase of what is around and behind {who} and the light there, such as "at a desk in a dark dorm room, lit by an amber lamp, rain on the window behind".
+- "shots": exactly {n} items, one for each STORY shot, in the order above. For each one:
+  - "who": the names of the characters visible in this shot, exactly as written in "characters" (may be empty).
+  - "picture": what the camera sees in the first frame, written for a picture generator: who is there, what they are doing, where they are and the time of day. 20 to 40 words. Show the story happening; {who} may be in it, but not {verb[:-1]}ing to the camera. Always call characters by their names. Do not describe what they look like again, and do not mention the art style.
+  - "motion": one sentence: one simple action, and how the camera moves, if it does.
 
-Rules: no text, captions or logos inside the pictures. Each shot is one continuous moment in one place."""
+Rules: no text, captions or logos inside the pictures. Each shot is one continuous moment in one place. Do not repeat a picture: every shot shows something new."""
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
+def singer_shot(performer, place, again, verb):
+    """A shot of the singer singing to the camera, put together rather than written: the lips follow a face that is
+    seen from the chest up, turned to the camera, eyes open and lit; a line that goes on is seen closer, from the side."""
+    who = performer or "The singer"
+    frame = ("seen closer, the face and shoulders, from slightly to one side" if again else
+             "seen from the chest up, facing the camera, head up and eyes open")
+    return {"text": f"{who} {frame}, {verb[:-1]}ing, {place}.".replace(", ,", ","),
+            "motion": f"{who} {verb} the words straight to the camera with feeling, the mouth opening wide and clearly "
+                      "shaping every word, the face lit and in full view.",
+            "who": [performer] if performer else []}
+
+
 def write_song_script(idea, kind, items, model=""):
-    """The script writer fills in the shots of a song: what each one shows. Returns title, look, cast, performer, shots."""
+    """The script writer fills in the shots of a song: the STORY shots one by one, and the places the singer sings in;
+    the shots of the singer are put together from those (songs.plan decides which shots they are). Returns title,
+    look, cast, performer, shots (one for every item)."""
     if not ensure_ollama():
         raise ValueError("Ollama is not running and could not be started.")
     refresh_text_models()
     model = model or default_text_model()
     if not model:
         raise ValueError("There is no writing model on this computer yet. Open Models and download the Script writer.")
-    n = len(items)
+    n = sum(1 for x in items if not x.get("on_camera"))
     body = {"model": model, "stream": False, "format": song_schema(n), "keep_alive": 0, "think": False,
-            "options": {"temperature": 0.8, "num_ctx": 16384, "num_predict": 700 + 240 * n},
+            "options": {"temperature": 0.8, "num_ctx": 16384, "num_predict": 900 + 240 * n},
             "messages": song_messages(idea, kind, items)}
     try:
         res = ollama_call("/api/chat", body, timeout=2400)
@@ -1417,14 +1449,24 @@ def write_song_script(idea, kind, items, model=""):
             cast.append({"name": name, "look": look})
     names = {c["name"].lower(): c["name"] for c in cast}
     performer = names.get(clean(data.get("performer"), 40).lower()) or (cast[0]["name"] if cast else "")
-    shots = []
+    story = []
     for x in (data.get("shots") or [])[:n]:
         x = x if isinstance(x, dict) else {}
         who = [names[w] for w in dict.fromkeys(clean(v, 40).lower() for v in (x.get("who") or [])) if w in names]
-        shots.append({"text": clean(x.get("picture"), 1500), "motion": clean(x.get("motion"), 600), "who": who,
-                      "on_screen": bool(x.get("on_screen"))})
-    while len(shots) < n:  # a model that stopped short: the shots it did not fill stay empty to write by hand
-        shots.append({"text": "", "motion": "", "who": [], "on_screen": False})
+        story.append({"text": clean(x.get("picture"), 1500), "motion": clean(x.get("motion"), 600), "who": who})
+    while len(story) < n:  # a model that stopped short: the shots it did not fill stay empty to write by hand
+        story.append({"text": "", "motion": "", "who": []})
+    places = [clean(x, 300).rstrip(".") for x in (data.get("places") or []) if clean(x, 300)][:SONG_PLACES]
+    places = places or ["against a plain dark background, softly lit"]
+    verb = SONG_NOTES.get(kind, SONG_NOTES["music"])[2]
+    sing = [k for k, x in enumerate(items) if x.get("on_camera")]
+    story_it, shots = iter(story), []
+    for k, x in enumerate(items):
+        if x.get("on_camera"):  # the places follow the song: each one for an equal run of the singer's shots
+            place = places[min(len(places) - 1, sing.index(k) * len(places) // max(1, len(sing)))]
+            shots.append(singer_shot(performer, place, x.get("again"), verb))
+        else:
+            shots.append(next(story_it))
     return {"title": clean(data.get("title"), 80), "look": clean(data.get("look"), 600), "cast": cast,
             "performer": performer, "shots": shots}
 
@@ -1503,7 +1545,8 @@ def run_listen_job(job):
         if x["goes_on"] and items:
             items[-1]["seconds"] += x["len"]
         else:
-            items.append({"seconds": x["len"], "words": x["words"]})
+            items.append({"seconds": x["len"], "words": x["words"], "again": x.get("again", False),
+                          "on_camera": x.get("on_camera", False)})
     script = None
     if (S["settings"].get("text_model") or default_text_model()):
         job["stage"] = f"Writing what the {len(items)} shots show"
@@ -1525,8 +1568,8 @@ def run_listen_job(job):
         for x in plan:
             s = new_shot(p)
             if not x["goes_on"]:
-                cur = next(filled, {"text": "", "motion": "", "who": [], "on_screen": x["sung"]})
-            sings = bool(x["sung"] and cur.get("on_screen"))
+                cur = next(filled, {"text": "", "motion": "", "who": []})
+            sings = bool(x["sung"] and x.get("on_camera", True))
             who = list(cur.get("who") or [])
             if sings and script and script["performer"] and script["performer"] not in who:
                 who.insert(0, script["performer"])

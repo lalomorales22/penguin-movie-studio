@@ -39,10 +39,13 @@ sound file (an MP3 of your song, or a commercial's voiceover) on the Movies page
 box. The app listens to it on this computer: Demucs takes the voice apart from the music, Whisper writes down
 every word with its time, and the song is cut into shots to the frame. Every sung (or spoken) phrase becomes a
 shot that starts just before it, phrases sung close together share a shot of up to 5 seconds, a longer one goes
-on in the next shot (carried on from its last frame), and the music between them gets shots of its own. The
-script writer is then given the words and the length of every shot, and writes what each one shows and in which
-of them the singer (or presenter) is seen singing to the camera. Those shots are filmed to their slice of the
-voice, so the lips move with the song. The finished movie plays your file itself under the picture, exactly as
+on in the next shot (a new picture of the same moment, seen closer and from the side), and the music between
+them gets shots of its own. About two sung shots in three show the singer (or presenter) singing to the camera;
+the third shows the story over the words. The script writer is given the words, the idea and the story shots,
+and writes what each story shot shows, the cast (people only) and a few places the singer sings in; the app
+puts the singer's shots together from those places (chest up, facing the camera, eyes open), because a small
+writing model placed them badly. Those shots are filmed to their slice of the voice, so the lips move with the
+song. The finished movie plays your file itself under the picture, exactly as
 it is, and its length is the song's. The first time, the song tools set themselves up (about 2 GB, once), in a
 folder of their own, `song-engine/`. Singing is harder to lip sync than speech: long held notes and fast words
 may look less exact than a spoken line.

@@ -5,8 +5,10 @@ so its parts never mix with the picture and video engine's: Demucs takes the voi
 writes down every word with its time. Both are MIT-licensed and run on this computer; nothing is sent online.
 
 plan() then cuts the song's timeline into shots: every sung (or spoken) phrase is a shot that starts just before the
-phrase, a phrase longer than a clip goes on in the next shot (the scene carried on from its last frame), and the music
-between phrases gets shots of its own. The cuts fall on whole frames, so the shots add up to the song exactly.
+phrase, a phrase longer than a clip goes on in the next shot (a new picture of the same moment, from another angle:
+filmed on from the last frame, a singing face hardly sang), and the music between phrases gets shots of its own; a long
+stretch of music carries on from the last frame. About two sung shots in three show the singer singing to the camera,
+the third shows the story over the words. The cuts fall on whole frames, so the shots add up to the song exactly.
 """
 import json
 import math
@@ -30,6 +32,7 @@ SHORTEST = 1.0      # a shorter piece is added to the shot before it
 LEAD_IN = 0.15      # a shot starts this long before its phrase, so the mouth can open
 MUSIC_SHOT = 4.0    # the music between phrases is cut into shots of about this length
 MOST_SHOTS = 60     # the script writer is given at most this many shots to fill in
+STORY_EVERY = 3     # every third sung shot shows the story over the words instead of the singer
 
 
 def python():
@@ -130,7 +133,9 @@ def phrases(words, gap=0.45, longest=LONGEST - 0.3):
 
 def plan(words, total, fps=24):
     """The song's timeline as shots, in order: [{"at": seconds, "len": seconds, "words": "...", "sung": bool,
-    "goes_on": bool}]. "goes_on": the shot carries on the one before (the same phrase, longer than one clip)."""
+    "goes_on": bool, "again": bool, "on_camera": bool}]. "goes_on": the shot carries on the one before from its last
+    frame (music only). "again": a sung phrase longer than one clip goes on in this shot, a new picture. "on_camera":
+    the singer is seen singing the words (lip sync)."""
     if total <= 0:
         return []
     marks = []  # (start, end, words) of each phrase, its start moved a little earlier
@@ -181,14 +186,19 @@ def plan(words, total, fps=24):
         step = (b - a) / n
         for k in range(n):
             shots.append({"at": a + k * step, "end": a + (k + 1) * step, "words": text, "sung": bool(text),
-                          "goes_on": bool(text) and k > 0})
+                          "goes_on": False, "again": bool(text) and k > 0})
     # the cuts on whole frames: each shot's length is a whole number of frames, and together they are the song
     frames = [round(s["at"] * fps) for s in shots] + [round(total * fps)]
     out = []
     for s, f0, f1 in zip(shots, frames, frames[1:]):
         if f1 > f0:
             out.append({"at": f0 / fps, "len": (f1 - f0) / fps, "words": s["words"], "sung": s["sung"],
-                        "goes_on": s["goes_on"]})
+                        "goes_on": s["goes_on"], "again": s["again"]})
+    sung = [s for s in out if s["sung"]]
+    for k, s in enumerate(sung):
+        s["on_camera"] = k % STORY_EVERY != STORY_EVERY - 1
+    for s in out:
+        s.setdefault("on_camera", False)
     # too many new pictures for the script writer: the music shots after another music shot carry on instead
     for k in range(1, len(out)):
         if len([s for s in out if not s["goes_on"]]) <= MOST_SHOTS:
@@ -207,7 +217,7 @@ def lyric_sheet(shots):
     """The words as a sheet with times, for the page: '0:12  I was walking down the road'."""
     rows = []
     for s in shots:
-        if s["words"] and not s["goes_on"]:
+        if s["words"] and not s["goes_on"] and not s.get("again"):
             m, sec = divmod(int(s["at"]), 60)
             rows.append(f"{m}:{sec:02d}  {s['words']}")
     return "\n".join(rows)
@@ -216,4 +226,4 @@ def lyric_sheet(shots):
 if __name__ == "__main__":  # python songs.py words.json seconds: print the plan
     w = json.loads(Path(sys.argv[1]).read_text())
     for s in plan(w, float(sys.argv[2])):
-        print(f"{s['at']:7.3f} +{s['len']:.3f} {'>' if s['goes_on'] else ' '} {'SUNG' if s['sung'] else 'music'}  {s['words']}")
+        print(f"{s['at']:7.3f} +{s['len']:.3f} {'>' if s['goes_on'] else '+' if s['again'] else ' '} {'SING' if s['on_camera'] else 'SUNG' if s['sung'] else 'music'}  {s['words']}")
