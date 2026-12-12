@@ -1,9 +1,9 @@
 """The character gallery: every character that has a picture, from every movie, on one page (/characters).
 
-A character from the gallery goes into another movie with its name, its description and its picture. The copy
-belongs to that movie from then on: changing it there leaves the first movie alone. A character that was copied
-into several movies unchanged shows once, with the movies it is in. A star keeps a favourite at the top; stars are
-kept in the data folder's gallery.json.
+A character from the gallery goes into another movie with its name, its description, its picture and its own
+voice (a voice and how high or low it is). The copy belongs to that movie from then on: changing it there leaves the
+first movie alone. A character that was copied into several movies unchanged shows once, with the movies it is in. A
+star keeps a favourite at the top; stars are kept in the data folder's gallery.json.
 
 Standard library only.
 """
@@ -18,8 +18,9 @@ MOST_IN_A_MOVIE = 20   # the project page keeps at most 20 characters (app.merge
 
 
 class Gallery:
-    def __init__(self, P, lock, data, media_dir, save_project, set_ref, new_id):
+    def __init__(self, P, lock, data, media_dir, save_project, set_ref, new_id, voice_label=None):
         self.P, self.lock, self.media_dir = P, lock, media_dir
+        self.voice_label = voice_label or (lambda voice, pitch: voice)   # what a voice is called on the page
         self.save_project, self.set_ref, self.new_id = save_project, set_ref, new_id
         self.file = Path(data) / "gallery.json"
         self.stars_lock = threading.Lock()
@@ -37,9 +38,19 @@ class Gallery:
             self.hashes[key] = h.hexdigest()
         return self.hashes[key]
 
-    def card_id(self, name, look, picture):
-        """The same for every unchanged copy of a character, so a star stays on it wherever it was copied."""
-        return hashlib.sha1(f"{name.strip().lower()}\n{look.strip()}\n{picture}".encode()).hexdigest()[:16]
+    def card_id(self, name, look, picture, voice="", pitch=1.0):
+        """The same for every unchanged copy of a character, so a star stays on it wherever it was copied. A character
+        without a voice keeps the id it had before characters had voices."""
+        said = f"\n{voice}\n{pitch:g}" if voice else ""
+        return hashlib.sha1(f"{name.strip().lower()}\n{look.strip()}\n{picture}{said}".encode()).hexdigest()[:16]
+
+    @staticmethod
+    def voice_of(c):
+        try:
+            pitch = float(c.get("pitch") or 1.0)
+        except (TypeError, ValueError):
+            pitch = 1.0
+        return (c.get("voice") or "", pitch if c.get("voice") else 1.0)
 
     def cards(self):
         """Every character with a picture, newest movie first; unchanged copies are one card."""
@@ -58,11 +69,13 @@ class Gallery:
                     pic = self.fingerprint(f)
                 except OSError:            # the picture file is gone
                     continue
-                cid = self.card_id(name, c.get("look") or "", pic)
+                voice, pitch = self.voice_of(c)
+                cid = self.card_id(name, c.get("look") or "", pic, voice, pitch)
                 card = by_id.get(cid)
                 if card is None:           # the newest copy is the one shown and the one copied
                     card = {"id": cid, "name": name, "look": (c.get("look") or "").strip(),
-                            "picture": f"/media/{pid}/{ref}", "from": [pid, c["id"]], "made": created, "movies": []}
+                            "picture": f"/media/{pid}/{ref}", "from": [pid, c["id"]], "made": created, "movies": [],
+                            "voice": voice, "pitch": pitch, "voice_name": self.voice_label(voice, pitch) if voice else ""}
                     by_id[cid] = card
                     out.append(card)
                 if not any(m["id"] == pid for m in card["movies"]):
@@ -119,16 +132,17 @@ class Gallery:
             picture = self.media_dir(src_pid) / src["ref"]
             if not picture.is_file():
                 raise ValueError("That character's picture file is missing.")
-            name, look = card["name"], card["look"]
+            name, look, voice, pitch = card["name"], card["look"], card["voice"], card["pitch"]
             cast = p.setdefault("cast", [])
             same = next((c for c in cast if (c.get("name") or "").strip().lower() == name.lower()), None)
             if same is not None:
                 if pid == src_pid and same.get("id") == src_cid:
                     raise ValueError(f"{name} is already in this movie.")
                 mine = self.media_dir(pid) / same["ref"] if same.get("ref") else None
-                if (same.get("look") or "").strip() == look and mine and mine.is_file() \
-                        and self.fingerprint(mine) == self.fingerprint(picture):
-                    raise ValueError(f"{name} is already in this movie, looking just like this.")
+                same_picture = bool(mine and mine.is_file() and self.fingerprint(mine) == self.fingerprint(picture))
+                if (same.get("look") or "").strip() == look and same_picture \
+                        and (not voice or self.voice_of(same) == (voice, pitch)):
+                    raise ValueError(f"{name} is already in this movie, looking and sounding just like this.")
                 if not replace:
                     raise ValueError(f"This movie already has a character named {name}.")
                 target = same
@@ -139,9 +153,12 @@ class Gallery:
                                      "Remove one first.")
                 target = {"id": self.new_id("c"), "name": name, "look": look}
                 cast.append(target)
-            # the picture counts as one chosen by hand: a script written again keeps it (app.merge_cast)
-            self.set_ref(p, target, picture, own=True)
-            target["ref_from"] = {"file": target["ref"], "movie": (src_p or {}).get("name") or "another movie"}
+            if same is None or not same_picture:
+                # the picture counts as one chosen by hand: a script written again keeps it (app.merge_cast)
+                self.set_ref(p, target, picture, own=True)
+                target["ref_from"] = {"file": target["ref"], "movie": (src_p or {}).get("name") or "another movie"}
+            if voice:   # their own voice comes with them (one without a voice leaves the movie's character's voice alone)
+                target["voice"], target["pitch"] = voice, pitch
             self.save_project(p)
         return {"ok": True, "name": name, "movie": p.get("name") or "Untitled", "replaced": same is not None}
 

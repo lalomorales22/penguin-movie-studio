@@ -117,12 +117,15 @@
   .cast .crow { display: grid; grid-template-columns: minmax(90px, 160px) minmax(0, 1fr) auto; gap: 6px; margin-bottom: 6px; }
   .cast input[type=text] { width: 100%; }
   .cast.pics .crow { grid-template-columns: 76px minmax(90px, 160px) minmax(0, 1fr) auto; gap: 6px 8px; margin-bottom: 12px; align-items: start; }
-  .cpic { grid-row: span 2; width: 76px; height: 76px; border-radius: 10px; background: #f6f1dc; border: 1px solid #e8dfb8; display: grid; place-items: center; color: #b0a577; font: 12.5px var(--hand); text-align: center; overflow: hidden; }
+  .cpic { grid-row: span 3; width: 76px; height: 76px; border-radius: 10px; background: #f6f1dc; border: 1px solid #e8dfb8; display: grid; place-items: center; color: #b0a577; font: 12.5px var(--hand); text-align: center; overflow: hidden; }
   .cpic img { width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; display: block; }
   .cacts { grid-column: 2 / -1; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 12.5px; }
   .cacts .ver { display: inline-flex; align-items: center; gap: 2px; color: var(--dim); font-variant-numeric: tabular-nums; }
   .cacts .ver button { padding: 1px 7px; }
   .cacts .bad { color: var(--bad); }
+  .cvoice { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 13px; margin-bottom: 4px; }
+  .cast.pics .cvoice { grid-column: 2 / -1; }
+  .cvoice select { max-width: 230px; }
   .chk { display: flex; gap: 7px; align-items: center; font-size: 13.5px; margin: 2px 0 10px; cursor: pointer; }
   .chk[hidden] { display: none; }
   .phead .extra { margin-top: 10px; font-size: 13.5px; display: flex; gap: 6px 18px; flex-wrap: wrap; align-items: center; }
@@ -583,7 +586,8 @@ function buildProject(p, unit) {
           h('span', { class: 'ver', 'data-cv': c.id },
             h('button', { class: 'small ghost', title: 'Earlier picture', onclick: () => act(cbase(c) + '/pick', { dir: -1 }) }, '‹'), h('span'),
             h('button', { class: 'small ghost', title: 'Later picture', onclick: () => act(cbase(c) + '/pick', { dir: 1 }) }, '›')),
-          h('span', { class: 'dim', 'data-cs': c.id })))),
+          h('span', { class: 'dim', 'data-cs': c.id })),
+        voiceRow(p, c))),
       h('div', { class: 'actions', style: 'margin-top:0' },
         h('button', { class: 'small', onclick: () => { const b = castBody(); b.cast.push({ name: '', look: '' }); act(`/api/project/${p.id}`, b); } }, '+ Add a character'),
         h('button', { class: 'small', title: 'Bring in a character you made for another movie, with its picture', onclick: () => { location.href = `/characters?for=${p.id}`; } }, '+ From your characters'),
@@ -667,6 +671,42 @@ function buildProject(p, unit) {
     h('a', { class: 'back', onclick: () => go('home') }, '← Home'), banner, final, head, shots,
     !p.writing && h('button', { class: 'addshot', onclick: () => act(`/api/project/${p.id}/add_shot`) }, '+ Add a ' + u)));
 }
+// A character's own voice: a voice and a pitch. Lines "Spoken by" the character are read in it (and the gallery
+// carries it to other movies).
+const PITCHES = [[0.8, 'much lower (big)'], [0.9, 'lower'], [1, 'as it is'], [1.15, 'a little higher'], [1.3, 'higher'], [1.45, 'much higher (small)'], [1.6, 'tiny']];
+function voiceChoices() {
+  const N = ST.narrator || {};
+  return [...(N.voices || []).filter(v => v !== 'default').map(v => [v, v]), ...(N.mine || []).map(v => [v.id, v.name + ' (your voice)'])];
+}
+function voiceRow(p, c) {
+  const base = `/api/project/${p.id}/cast/${c.id}/voice`;
+  return h('div', { class: 'cvoice' },
+    h('span', { class: 'dim' }, 'Voice'),
+    h('select', { 'data-cvv': c.id, title: 'Their own voice: under a shot’s line, choose “Spoken by” this character and the line is read in it', onchange: e => act(base, { voice: e.target.value }) }),
+    h('select', { 'data-cvp': c.id, title: 'Higher sounds like a smaller speaker, lower like a bigger one', onchange: e => act(base, { pitch: +e.target.value }) }),
+    h('button', { class: 'small ghost', title: 'Hear this voice at this pitch', onclick: () => listenVoice(c.id) }, '▶ Listen'));
+}
+function listenVoice(cid) {
+  const v = ($(`[data-cvv="${cid}"]`) || {}).value, pt = ($(`[data-cvp="${cid}"]`) || {}).value || '1';
+  if (!v) { toast('Choose a voice for this character first.'); return; }
+  toast('Getting the voice ready…');
+  new Audio(`/api/voice/sample?voice=${encodeURIComponent(v)}&pitch=${pt}`).play()
+    .catch(() => toast('That voice could not be played. The voices come with the Narrator voices kit on the Models page.'));
+}
+function patchVoice(c) {
+  const vs = $(`[data-cvv="${c.id}"]`), ps = $(`[data-cvp="${c.id}"]`);
+  if (!vs || !ps) return;
+  const ch = voiceChoices();
+  if (c.voice && !ch.some(x => x[0] === c.voice)) ch.push([c.voice, c.voice.startsWith('mine:') ? 'a voice of yours that was removed' : c.voice]);
+  const key = ch.map(x => x.join('=')).join('|');
+  if (vs.dataset.list !== key) { vs.dataset.list = key; vs.replaceChildren(h('option', { value: '' }, 'None of their own (the narrator reads)'), ...ch.map(([v, l]) => h('option', { value: v }, l))); vs.value = c.voice || ''; }
+  setIfIdle(vs, c.voice || '');
+  const pt = +(c.pitch || 1), pl = PITCHES.some(x => x[0] === pt) ? PITCHES : [...PITCHES, [pt, '×' + pt]].sort((a, b) => a[0] - b[0]);
+  const pkey = pl.map(x => x[0]).join('|');
+  if (ps.dataset.list !== pkey) { ps.dataset.list = pkey; ps.replaceChildren(...pl.map(([v, l]) => h('option', { value: String(v) }, 'Pitch: ' + l))); ps.value = String(pt); }
+  setIfIdle(ps, String(pt));
+  ps.disabled = !c.voice;
+}
 let castTarget = null;
 async function uploadCastPicture(pid, input) {
   const f = input.files[0]; if (!f || !castTarget) return;
@@ -695,6 +735,7 @@ function patchCast(p) {
     rm.disabled = !!p.writing || ST.jobs.some(j => j.project === p.id && ['waiting', 'running'].includes(j.status));
   }
   for (const c of p.cast || []) {
+    patchVoice(c);
     const pic = $(`[data-cp="${c.id}"]`); if (!pic) continue;
     if (pic.dataset.file !== (c.ref || '')) {
       pic.dataset.file = c.ref || '';
@@ -1104,8 +1145,10 @@ function patchShot(p, s, i, est, fast) {
   }
   vrow.hidden = !(canSpeak || s.voice || s.own);
   const spk = card.querySelector('[data-t="speaker"]'), N = ST.narrator || {}, yours = N.mine || [];
-  const choices = [...(N.voices || []).filter(v => v !== 'default').map(v => [v, v]), ...yours.map(v => [v.id, v.name + ' (your voice)'])];
-  if (s.speaker && !choices.some(c => c[0] === s.speaker)) choices.push([s.speaker, s.speaker.startsWith('mine:') ? 'a voice of yours that was removed' : s.speaker]);
+  const own = (p.cast || []).filter(c => c.voice && (c.name || '').trim()).map(c => ['cast:' + c.id, c.name.trim() + ' (their own voice)']);
+  const choices = [...own, ...(N.voices || []).filter(v => v !== 'default').map(v => [v, v]), ...yours.map(v => [v.id, v.name + ' (your voice)'])];
+  const gone = v => v.startsWith('mine:') ? 'a voice of yours that was removed' : v.startsWith('cast:') ? 'a character who has no voice now' : v;
+  if (s.speaker && !choices.some(c => c[0] === s.speaker)) choices.push([s.speaker, gone(s.speaker)]);
   const clist = choices.map(c => c.join('=')).join('|');
   if (spk.dataset.list !== clist) { spk.dataset.list = clist; spk.replaceChildren(h('option', { value: '' }, 'Spoken by the narrator'), ...choices.map(([v, l]) => h('option', { value: v }, 'Spoken by ' + l))); spk.value = s.speaker || ''; }
   // with your own recording on the shot, the line is not read aloud: the reading's own controls step aside
@@ -1132,8 +1175,10 @@ function patchShot(p, s, i, est, fast) {
   // who says the line on screen, and the answer to it
   const names = (p.cast || []).map(c => (c.name || '').trim()).filter(Boolean), nlist = names.join('|');
   const lineBy = card.querySelector('[data-t="line_by"]'), rBy = card.querySelector('[data-t="reply_by"]'), rSpk = card.querySelector('[data-t="reply_speaker"]');
-  for (const [sel, first, val] of [[lineBy, 'Said by: first in Who', s.line_by], [rBy, 'Answered by: next in Who', s.reply_by]]) {
-    const list = nlist + '#' + (val || '');
+  const castName = v => { const c = v && v.startsWith('cast:') && (p.cast || []).find(x => 'cast:' + x.id === v); return c ? (c.name || '').trim() : ''; };
+  const sb = castName(s.speaker || ''), ab = castName(s.reply_speaker || '');
+  for (const [sel, first, val] of [[lineBy, sb ? `Said by ${sb} (whose voice it is)` : 'Said by: first in Who', s.line_by], [rBy, ab ? `Answered by ${ab} (whose voice it is)` : 'Answered by: next in Who', s.reply_by]]) {
+    const list = nlist + '#' + (val || '') + '#' + first;
     if (sel.dataset.list !== list) { sel.dataset.list = list; sel.replaceChildren(h('option', { value: '' }, first), ...names.map(n => h('option', { value: n }, (sel === lineBy ? 'Said by ' : 'Answered by ') + n)), ...(val && !names.includes(val) ? [h('option', { value: val }, val)] : [])); }
     setIfIdle(sel, val || '');
   }

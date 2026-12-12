@@ -335,6 +335,9 @@ def merge_cast(p, rows, rewritten=False):
                 for k in ("ref", "refs", "ref_own", "ref_from"):
                     if prev.get(k):
                         c[k] = prev[k]
+            for k in ("voice", "pitch"):   # their own voice goes with them, whatever else changed
+                if prev.get(k):
+                    c[k] = prev[k]
         out.append(c)
     p["cast"] = out
 
@@ -1817,6 +1820,62 @@ def reply_voice(p, s):
     return s.get("reply_speaker") or (p.get("narrator") or {}).get("voice") or ""
 
 
+CAST_TAG = "cast:"   # a line "Spoken by" a character: read in that character's own voice, set in Characters
+
+
+def cast_of(p, v):
+    """The character whose own voice `v` names ("cast:<id>"), or None."""
+    v = str(v or "")
+    return find_cast(p, v[len(CAST_TAG):]) if v.startswith(CAST_TAG) else None
+
+
+def resolve_voice(p, v):
+    """A voice as chosen for a line -> (the voice, its pitch). A character's own voice is the voice and pitch set
+    for them in Characters ("" when they have none); any other choice is itself, at its own pitch."""
+    if str(v or "").startswith(CAST_TAG):
+        c = cast_of(p, v)
+        return (c.get("voice") or "", voices.clean_pitch(c.get("pitch") or 1.0)) if c else ("", 1.0)
+    return (v or "", 1.0)
+
+
+def voice_key(voice, pitch):
+    """A voice and its pitch as one word, for the print of a line. A voice at its own pitch is just its name, so
+    the lines read before characters had voices keep their prints."""
+    return voice if abs(pitch - 1) < 1e-3 else f"{voice}@{pitch:g}"
+
+
+def line_voice_of(p, s):
+    return resolve_voice(p, line_voice(p, s))
+
+
+def reply_voice_of(p, s):
+    return resolve_voice(p, reply_voice(p, s))
+
+
+def silent_speaker(p, s):
+    """Why a shot's line (or its answer) cannot be read in the character voice chosen for it, or ""."""
+    for v in (s.get("speaker"), s.get("reply_speaker") if reply_of(s) else ""):
+        if str(v or "").startswith(CAST_TAG):
+            c = cast_of(p, v)
+            if c is None:
+                return "A character this line (or its answer) is spoken by was removed. Choose another voice for it."
+            if not c.get("voice"):
+                return f"{c.get('name') or 'That character'} has no voice yet. Choose one under their name in Characters."
+    return ""
+
+
+def check_line_voice(p, v):
+    """A voice chosen for a line on the page: a character's own voice needs the character, with a voice set."""
+    if str(v or "").startswith(CAST_TAG):
+        c = cast_of(p, v)
+        if c is None:
+            raise ValueError("That character is not in Characters any more.")
+        if not c.get("voice"):
+            raise ValueError(f"{c.get('name') or 'That character'} has no voice yet. Choose one under their name in Characters.")
+        v = c["voice"]
+    check_voice_choice(v)
+
+
 def voice_print_of_line(voice, words, reply_voice="", reply=""):
     """The print of a line read in `voice` (and of its answer read in `reply_voice`, when it has one). A line without
     an answer keeps the print it always had."""
@@ -1828,8 +1887,8 @@ def voice_print_of_line(voice, words, reply_voice="", reply=""):
 def voice_print(p, s):
     """What a shot's spoken line is made from now: the words as the voice reads them and the voice (and the answer's,
     when it has one). When any of them changes, the line is stale."""
-    return voice_print_of_line(line_voice(p, s), spoken(p, " ".join((s.get("caption") or "").split())),
-                               reply_voice(p, s), spoken(p, reply_of(s)))
+    return voice_print_of_line(voice_key(*line_voice_of(p, s)), spoken(p, " ".join((s.get("caption") or "").split())),
+                               voice_key(*reply_voice_of(p, s)), spoken(p, reply_of(s)))
 
 
 def own_stale(s):
@@ -1872,7 +1931,7 @@ def uses_maker(job):
         return False
     if s.get("own"):
         return bool(s.get("own_as"))
-    return voices.is_mine(line_voice(p, s)) or bool(reply_of(s)) and voices.is_mine(reply_voice(p, s))
+    return voices.is_mine(line_voice_of(p, s)[0]) or bool(reply_of(s)) and voices.is_mine(reply_voice_of(p, s)[0])
 
 
 def wants_lips(p, s):
@@ -2117,7 +2176,7 @@ def picture_prompt(p, s, refs=()):
 def partner(p, s, speaker):
     """Whom a character speaking in this shot talks to: the one chosen to answer, else another character in the shot,
     else whoever speaks in the shot just before or after (a conversation filmed as one close-up per line)."""
-    chosen = cast_named(p, s.get("reply_by"))
+    chosen = cast_named(p, s.get("reply_by")) or cast_of(p, s.get("reply_speaker"))
     if chosen and chosen["name"].strip() != speaker:
         return chosen["name"].strip()
     named = {"who": s.get("who"), "text": f"{s.get('motion') or ''} {s.get('text') or ''}"}
@@ -2128,7 +2187,8 @@ def partner(p, s, speaker):
     i = next((k for k, x in enumerate(shots) if x.get("id") == s.get("id")), None)
     for k in ((i - 1, i + 1) if i is not None else ()):
         if 0 <= k < len(shots) and shots[k].get("speaker") and (shots[k].get("caption") or "").strip():
-            c = cast_named(p, shots[k].get("line_by")) or next(iter(shot_cast(p, shots[k])), None)
+            c = (cast_named(p, shots[k].get("line_by")) or cast_of(p, shots[k].get("speaker"))
+                 or next(iter(shot_cast(p, shots[k])), None))
             if c and c["name"].strip() != speaker:
                 return c["name"].strip()
     return None
@@ -2229,9 +2289,10 @@ def talkers(p, s):
     # character of the project speak every two-person line)
     order = [str(w).strip().lower() for w in s.get("who") or ()]
     names.sort(key=lambda n: order.index(n.lower()) if n.lower() in order else len(order))
-    chosen = cast_named(p, s.get("line_by"))
+    # "Said by" first; else the character whose own voice speaks the line (and answers it)
+    chosen = cast_named(p, s.get("line_by")) or cast_of(p, s.get("speaker"))
     first = chosen["name"].strip() if chosen else (names[0] if names else "The person in the picture")
-    chosen = cast_named(p, s.get("reply_by"))
+    chosen = cast_named(p, s.get("reply_by")) or cast_of(p, s.get("reply_speaker"))
     second = chosen["name"].strip() if chosen else next((n for n in names if n != first), "Someone off-screen")
     return first, second
 
@@ -2387,7 +2448,8 @@ def set_ref(p, c, src, own=False):
     save_project(p)
 
 
-GALLERY = gallery.Gallery(P, LOCK, DATA, media_dir, save_project, set_ref, new_id)
+GALLERY = gallery.Gallery(P, LOCK, DATA, media_dir, save_project, set_ref, new_id,
+                          voice_label=lambda v, pt: voices.name_of(v) + ("" if abs(pt - 1) < 1e-3 else ", " + voices.pitch_name(pt)))
 
 
 def music_brief(idea, kind, look, shots):
@@ -2751,9 +2813,9 @@ def run_voice_job(job):
             raise JobFailed("The shot was deleted while this was being made.")
         own = bool(s.get("own"))
         words = " ".join((s.get("caption") or "").split())
-        want = line_voice(p, s)
-        spoken_by = s.get("speaker") or ""
-        reply, want2 = reply_of(s), reply_voice(p, s)
+        (want, wpitch), spoken_by = line_voice_of(p, s), s.get("speaker") or ""
+        reply, (want2, rpitch) = reply_of(s), reply_voice_of(p, s)
+        silent = silent_speaker(p, s)
         said, answered = spoken(p, words), spoken(p, reply)   # as the voices read them ("say it like this" words)
         mdir = media_dir(p["id"])
         mdir.mkdir(parents=True, exist_ok=True)
@@ -2762,6 +2824,8 @@ def run_voice_job(job):
         return run_own_job(job)
     if not words:
         raise JobFailed("Write this shot's narration line first.")
+    if silent:
+        raise JobFailed(silent)
     job["stage"] = "Reading the line aloud"
     for v in (want, want2) if reply else (want,):
         if voices.is_mine(v):
@@ -2776,12 +2840,16 @@ def run_voice_job(job):
     split = None
     try:
         length = voices.speak(said, voice, mdir / name)
+        if abs(wpitch - 1) > 1e-3:   # a character's own voice, made higher or lower
+            voices.pitched(mdir / name, wpitch)
+            length = voices.seconds(mdir / name)
         if reply:
             # the answer, read in its own voice and put after the line with a short pause: one sound file, so the
             # movie, the captions and lip sync handle the exchange as they handle one line
             job["stage"] = "Reading the answer aloud"
             part = mdir / (name[:-4] + "_answer.wav")
             voices.speak(answered, voices.pick(want2), part)
+            voices.pitched(part, rpitch)
             a, b = voices.load(mdir / name), voices.load(part)
             part.unlink(missing_ok=True)
             if a is None or b is None:
@@ -2807,7 +2875,8 @@ def run_voice_job(job):
         s["voice"] = name
         # what this reading was made from: the words and voices as they were when it began, a voice left to a
         # narrator who had none counted as the one just chosen (or the first line read would count as unread)
-        s["voice_print"] = voice_print_of_line(want or chosen, said, want2 or chosen, answered)
+        s["voice_print"] = voice_print_of_line(voice_key(want, wpitch) if want else chosen, said,
+                                               voice_key(want2, rpitch) if want2 else chosen, answered)
         s["voice_seconds"] = round(length, 2)
         if split:
             s["voice_split"] = split   # where the answer begins, from the start of the line
@@ -3520,7 +3589,8 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.dumps(state_view()).encode()
             return self.send_json(None, raw=body)
         if path == "/api/voice/sample":  # one sentence in a voice, to listen to before choosing it
-            return self.voice_sample(parse_qs(urlparse(self.path).query).get("voice", [""])[0])
+            q = parse_qs(urlparse(self.path).query)
+            return self.voice_sample(q.get("voice", [""])[0], q.get("pitch", ["1"])[0])
         m = re.match(r"^/api/voices/(v[0-9a-f]{8})/sample\.wav$", path)
         if m:  # the recording one of your own voices was made from
             return self.voice_sample(voices.MINE_TAG + m.group(1))
@@ -3533,12 +3603,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(folder / m.group(3))
         self.fail("Not found", 404)
 
-    def voice_sample(self, voice):
+    def voice_sample(self, voice, pitch=1.0):
+        pitch = voices.clean_pitch(pitch)
         if voices.is_mine(voice):  # one of your own voices: the recording it was made from (nothing is made to listen)
             f = voices.sample_file(voice)
             if not f or not f.exists():
                 return self.fail("That voice of yours is not on this computer.", 404)
-            return self.send_file(f)
+            return self.send_file(self.pitched_sample(voice, f, pitch))
         st = voices.state(block=True)
         if not st["ready"] or voice not in st["voices"]:
             return self.fail(st["why"] or "That voice is not on this computer.", 404)
@@ -3549,7 +3620,26 @@ class Handler(BaseHTTPRequestHandler):
                 voices.speak(f"This is {who}. I can read your movie's narration aloud.", voice, f)
             except ValueError as e:
                 return self.fail(str(e), 500)
-        return self.send_file(f)
+        try:
+            return self.send_file(self.pitched_sample(voice, f, pitch))
+        except ValueError as e:
+            return self.fail(str(e), 500)
+
+    def pitched_sample(self, voice, f, pitch):
+        """The sample `f` made higher or lower, as a character's own voice sounds (kept for next time)."""
+        if abs(pitch - 1) < 1e-3:
+            return f
+        out = DATA / "voices" / "pitched" / f"{re.sub(r'[^A-Za-z0-9]+', '_', voice)}_{round(pitch * 100)}.wav"
+        if not out.exists() or out.stat().st_mtime < f.stat().st_mtime:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            tmp = out.with_name(out.stem + "_new" + f.suffix)
+            shutil.copyfile(f, tmp)
+            try:
+                voices.pitched(tmp, pitch)
+                os.replace(tmp, out)
+            finally:
+                tmp.unlink(missing_ok=True)
+        return out
 
     def shot_picture(self, pid, sid, what):
         """start.jpg: the frame a shot starts from when it carries on from the shot before it.
@@ -3879,6 +3969,16 @@ class Handler(BaseHTTPRequestHandler):
                         c["ref"], c["ref_own"] = None, False
                         save_project(p)
                         return {"ok": True}
+                    if rest[2] == "voice":  # the character's own voice and pitch: lines "Spoken by" them use it
+                        if "voice" in b:
+                            v = clean(b.get("voice"), 60)
+                            if v:
+                                check_voice_choice(v)
+                            c["voice"] = v
+                        if "pitch" in b:
+                            c["pitch"] = voices.clean_pitch(b.get("pitch"))
+                        save_project(p)
+                        return {"ok": True}
                     if rest[2] == "pick":  # flip between the versions of the picture
                         lst = [f for f in c.get("refs", []) if (media_dir(pid) / f).exists()]
                         if lst:
@@ -3964,7 +4064,7 @@ class Handler(BaseHTTPRequestHandler):
                     st = voices.state(block=True)
                     if any(not s.get("own") for s in todo) and not st["ready"]:
                         raise ValueError(st["why"])
-                    if any(s.get("own") or voices.is_mine(line_voice(p, s)) for s in todo) and not st["maker"]["ready"]:
+                    if any(s.get("own") or voices.is_mine(line_voice_of(p, s)[0]) for s in todo) and not st["maker"]["ready"]:
                         raise ValueError(st["maker"]["why"])
                     p.setdefault("narrator", {"on": False, "voice": "", "music": "medium"})["on"] = True
                     for s in todo:
@@ -4003,7 +4103,7 @@ class Handler(BaseHTTPRequestHandler):
                         if "sound" in b:
                             s["sound"] = str(b["sound"])[:240]
                         if "speaker" in b:  # a character's line: read in that character's voice, not the narrator's
-                            check_voice_choice(clean(b["speaker"], 60))
+                            check_line_voice(p, clean(b["speaker"], 60))
                             s["speaker"] = clean(b["speaker"], 60)
                         if "camera" in b:  # how the camera moves in this shot's video
                             if str(b["camera"]) not in CAMERAS:
@@ -4018,7 +4118,7 @@ class Handler(BaseHTTPRequestHandler):
                         if "reply" in b:  # the answer to the line, said by someone else in the shot
                             s["reply"] = str(b["reply"])[:400]
                         if "reply_speaker" in b:  # whose voice reads the answer
-                            check_voice_choice(clean(b["reply_speaker"], 60))
+                            check_line_voice(p, clean(b["reply_speaker"], 60))
                             s["reply_speaker"] = clean(b["reply_speaker"], 60)
                         if "lips" in b:  # lip sync: with LTX 2.5 the clip is filmed to the character's line
                             s["lips"] = bool(b["lips"])
@@ -4115,7 +4215,7 @@ class Handler(BaseHTTPRequestHandler):
                                     raise ValueError(st["why"])
                                 if not (s.get("caption") or "").strip():
                                     raise ValueError("Write this shot's narration line first.")
-                                if voices.is_mine(line_voice(p, s)) and not st["maker"]["ready"]:
+                                if voices.is_mine(line_voice_of(p, s)[0]) and not st["maker"]["ready"]:
                                     raise ValueError(st["maker"]["why"])
                             if pending(pid, s["id"], "voice"):
                                 raise ValueError("This line is already in the queue.")

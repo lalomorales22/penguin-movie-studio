@@ -230,6 +230,54 @@ def speak(text, voice, wav):
     return len(a) / RATE
 
 
+# A character's own voice (Characters, in a movie): a voice and how much higher or lower it is made. Above 1 the
+# voice sounds like a smaller speaker, below 1 like a bigger one; the length of the line stays the same.
+PITCHES = (0.8, 0.9, 1.0, 1.15, 1.3, 1.45, 1.6)
+PITCH_NAMES = {0.8: "much lower (big)", 0.9: "lower", 1.0: "as it is", 1.15: "a little higher", 1.3: "higher",
+               1.45: "much higher (small)", 1.6: "tiny"}
+
+
+def clean_pitch(x):
+    """A pitch as asked for, or 1.0; kept between 0.7 and 1.8, where it still sounds like speech."""
+    try:
+        x = float(x)
+    except (TypeError, ValueError):
+        return 1.0
+    return round(min(1.8, max(0.7, x)), 2) if math.isfinite(x) else 1.0
+
+
+def pitch_name(pitch):
+    pitch = clean_pitch(pitch)
+    return PITCH_NAMES.get(pitch) or f"x{pitch:g}"
+
+
+def pitched(wav, pitch):
+    """Make the spoken line in `wav` higher (pitch above 1) or lower (below 1), in place, keeping its length. The
+    pitch and the ring of the voice move together, as when a smaller or bigger speaker says it (the film kits' cute
+    voices); a raised voice gets its sharp top softened, or it turns shrill. Done with ffmpeg."""
+    pitch = clean_pitch(pitch)
+    if abs(pitch - 1) < 1e-3:
+        return
+    wav = Path(wav)
+    chain = [f"asetrate={RATE * pitch:.0f}", f"aresample={RATE}", f"atempo={1 / pitch:.4f}"]
+    if pitch > 1.1:
+        chain += ["highshelf=f=3200:g=-6", "equalizer=f=2600:t=q:w=1.4:g=-2.5", "lowshelf=f=170:g=2.5"]
+    tmp = wav.with_name(wav.stem + "_pitched.wav")
+    try:
+        subprocess.run([FFMPEG, "-y", "-v", "error", "-i", str(wav), "-af", ",".join(chain), "-ac", "1", "-ar",
+                        str(RATE), "-c:a", "pcm_s16le", str(tmp)], check=True, capture_output=True, timeout=120)
+        a = load(tmp)
+    except FileNotFoundError:
+        raise ValueError("Making a voice higher or lower needs ffmpeg, and it is not on this computer.")
+    except (subprocess.SubprocessError, OSError) as e:
+        raise ValueError(f"The voice could not be made higher or lower ({e}).")
+    finally:
+        tmp.unlink(missing_ok=True)
+    if a is None or len(a) < RATE // 10:
+        raise ValueError("The voice could not be made higher or lower.")
+    save(_tidy(a), wav)
+
+
 def save(a, wav):
     wav = Path(wav)
     wav.parent.mkdir(parents=True, exist_ok=True)

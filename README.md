@@ -79,7 +79,11 @@ work without it.
 ![Two character pictures and two shots drawn from them](docs/character-pictures.png)
 
 **Characters.** Every character you have made a picture of, from every movie, on one page. Choose a movie at the
-top, and a character goes into it with its name, its description and its picture, so it looks the same there.
+top, and a character goes into it with its name, its description, its picture and its own voice, so it looks and
+sounds the same there. A character's own voice is set under their name in a movie's Characters box: one of the
+narrator voices (or one of yours) and a pitch, from "much lower (big)" to "tiny". Higher sounds like a smaller
+speaker, the way cartoon creatures talk; the length of the line stays the same. Under a shot's line, "Spoken by"
+that character reads it in that voice, and with lip sync it is that character's mouth that moves.
 The copy belongs to that movie from then on: changing it there leaves the first movie alone. A character copied
 into several movies unchanged shows once, with the movies it is in. A star keeps a favourite at the top, and
 "+ From your characters" in a movie's Characters box opens the page ready to add to that movie.

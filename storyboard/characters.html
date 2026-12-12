@@ -49,6 +49,9 @@
   .card h4 { margin: 0; font: 700 16px/1.3 var(--round); overflow-wrap: anywhere; }
   .look { margin: 0; font-size: 13px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .from { margin: 0; font-size: 12.5px; color: var(--dim); overflow-wrap: anywhere; }
+  .voice { margin: 0; font-size: 13px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .listen { border: 1px solid var(--line); background: #fff; border-radius: 8px; font: 600 12.5px var(--round); padding: 2px 8px; cursor: pointer; color: var(--ink); }
+  .listen:hover { background: #fff7d6; }
   .starbtn { flex: none; border: 1px solid var(--line); background: #fff; border-radius: 9px; font-size: 17px; line-height: 1; padding: 4px 7px; cursor: pointer; color: #b8bcc4; }
   .starbtn[aria-pressed=true] { color: #e0a100; border-color: #f5c84c; background: #fff7d6; }
   .add { margin-top: auto; align-self: stretch; font: 600 14px var(--round); padding: 7px 10px; border-radius: 10px; border: 2px solid var(--ink);
@@ -72,7 +75,7 @@
   </header>
 
   <h3>Your characters</h3>
-  <p class="lead dim">Every character you have made a picture of, from every movie. Add one to a movie and it arrives with its name, its description and its picture, so it looks the same there. ★ keeps a favourite at the top.</p>
+  <p class="lead dim">Every character you have made a picture of, from every movie. Add one to a movie and it arrives with its name, its description, its picture and its own voice, so it looks and sounds the same there. ★ keeps a favourite at the top.</p>
 
   <div class="bar">
     <label>Find <input type="search" id="find" placeholder="A name or a word" autocomplete="off"></label>
@@ -155,10 +158,19 @@ function renderCards() {
         h('div', { class: 'top' }, h('h4', {}, c.name),
           h('button', { class: 'starbtn', 'aria-pressed': c.star ? 'true' : 'false', title: c.star ? 'Stop keeping it at the top' : 'Keep it at the top', onclick: () => star(c) }, c.star ? '★' : '☆')),
         c.look && h('p', { class: 'look', title: c.look }, c.look),
+        h('p', { class: 'voice' }, c.voice
+          ? ['Voice: ' + c.voice_name, h('button', { class: 'listen', title: 'Hear this voice', onclick: () => listen(c) }, '▶ Listen')]
+          : h('span', { class: 'dim' }, 'No voice of their own yet')),
         h('p', { class: 'from' }, where),
         h('button', { class: 'add', disabled: !m || here, title: !m ? 'Choose a movie at the top first' : here ? 'This character is already in that movie' : '', onclick: () => add(c) },
           !m ? 'Choose a movie to add it to' : here ? 'Already in ' + quoted(m.name) : 'Add to ' + quoted(m.name))));
   }));
+}
+
+function listen(c) {
+  toast('Getting the voice ready…');
+  new Audio(`/api/voice/sample?voice=${encodeURIComponent(c.voice)}&pitch=${c.pitch || 1}`).play()
+    .catch(() => toast('That voice could not be played. The voices come with the Narrator voices kit on the Models page.'));
 }
 
 async function star(c) {
@@ -177,7 +189,7 @@ async function add(c) {
   }
   try {
     const r = await post('/api/gallery/add', { project: m.id, id: c.id, replace });
-    toast(r.replaced ? `${r.name} in ${quoted(r.movie)} now has this picture and description.` : `${r.name} is in ${quoted(r.movie)} now. Use the name in the shots.`, ['Open the movie', '/#p=' + m.id]);
+    toast(r.replaced ? `${r.name} in ${quoted(r.movie)} now has this picture and description${c.voice ? ', and this voice' : ''}.` : `${r.name} is in ${quoted(r.movie)} now${c.voice ? ', with their voice' : ''}. Use the name in the shots.`, ['Open the movie', '/#p=' + m.id]);
   } catch (e) { toast(e.message); }
   load();
 }
