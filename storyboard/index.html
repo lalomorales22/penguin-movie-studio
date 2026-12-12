@@ -184,7 +184,7 @@
 <div class="wrap">
   <header>
     <h1 id="home"><i></i>Penguin's Storyboard</h1>
-    <nav class="appnav" aria-label="Sections"><a href="/" class="on">Movies</a><a href="/music/">Music</a><a href="/models">Models</a></nav>
+    <nav class="appnav" aria-label="Sections"><a href="/" class="on">Movies</a><a href="/characters">Characters</a><a href="/music/">Music</a><a href="/models">Models</a></nav>
     <div class="mode">
       <span class="dim">The queue:</span>
       <div class="seg">
@@ -586,6 +586,7 @@ function buildProject(p, unit) {
           h('span', { class: 'dim', 'data-cs': c.id })))),
       h('div', { class: 'actions', style: 'margin-top:0' },
         h('button', { class: 'small', onclick: () => { const b = castBody(); b.cast.push({ name: '', look: '' }); act(`/api/project/${p.id}`, b); } }, '+ Add a character'),
+        h('button', { class: 'small', title: 'Bring in a character you made for another movie, with its picture', onclick: () => { location.href = `/characters?for=${p.id}`; } }, '+ From your characters'),
         pics && h('button', { class: 'small', id: 'remake', style: 'display:none', title: 'Make the shots that have a character in them again, drawn from the character pictures. What you have now is kept as an earlier version.', onclick: () => remake(p.id) }, 'Remake the shots from the character pictures')),
       h('input', { type: 'file', id: 'castfile', accept: 'image/*,.heic', style: 'display:none', onchange: e => uploadCastPicture(p.id, e.target) })),
     h('div', { class: 'actions', style: 'margin-top:12px' },
@@ -712,7 +713,7 @@ function patchCast(p) {
     const note = $(`[data-cs="${c.id}"]`), failed = !run && !wait && last && last.status === 'failed';
     note.className = failed ? 'bad' : 'dim';
     note.textContent = run ? `${run.phase} · ${about(run.remaining)} left` : failed ? "Didn't work: " + (last.error || 'unknown problem')
-      : wait ? '' : c.ref ? (c.ref_own ? 'Your own picture' : '') : (c.name || '').trim() && (c.look || '').trim() ? 'Made for you when it is first needed' : 'Add a name and a description, or use your own picture';
+      : wait ? '' : c.ref ? (c.ref_from && c.ref_from.file === c.ref ? `From your characters (made for “${c.ref_from.movie}”)` : c.ref_own ? 'Your own picture' : '') : (c.name || '').trim() && (c.look || '').trim() ? 'Made for you when it is first needed' : 'Add a name and a description, or use your own picture';
   }
 }
 // The music box: what is under the movie now, and the composing job while it runs.

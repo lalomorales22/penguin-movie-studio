@@ -11,7 +11,7 @@ one file with sound. You can read and change everything along the way, or press 
 It runs entirely on your machine and opens in your browser. Nothing is uploaded, with three exceptions that
 are listed under [What goes online](#what-goes-online).
 
-## The three sections
+## The four sections
 
 **Movies.** The storyboard. Describe an idea, pick a length, and the script writer fills in the look, the
 characters and every shot: what the picture shows, how the video moves, and a line of narration. Each character
@@ -77,6 +77,12 @@ The voice maker is an extra kit on the Models page (Seed-VC, 2.2 GB, Apple silic
 work without it.
 
 ![Two character pictures and two shots drawn from them](docs/character-pictures.png)
+
+**Characters.** Every character you have made a picture of, from every movie, on one page. Choose a movie at the
+top, and a character goes into it with its name, its description and its picture, so it looks the same there.
+The copy belongs to that movie from then on: changing it there leaves the first movie alone. A character copied
+into several movies unchanged shows once, with the movies it is in. A star keeps a favourite at the top, and
+"+ From your characters" in a movie's Characters box opens the page ready to add to that movie.
 
 **Music.** A music studio (it began as an app of its own, LilyKeys): a playable piano, a score editor that
 engraves sheet music, a drum machine, 128 sampled instruments, and Claude as a composing partner. When a
@@ -274,6 +280,7 @@ run code, so do not expose it to a network.
 | `storyboard/captions.py` | Words on the movie: draws captions and titles, times them to the shots and the narrator, and writes the .srt file. |
 | `storyboard/scenes.py` | Carrying a scene on from one shot into the next: drops the doubled frame at the join and keeps the light steady. |
 | `storyboard/models.py`, `storyboard/models.html` | The Models section: kits, the downloader, and which file each job uses. |
+| `storyboard/gallery.py`, `storyboard/characters.html` | The Characters section: every character with a picture, from every movie, and copying one into another movie. Stars are kept in `storyboard/data/gallery.json`. |
 | `storyboard/comfy_nodes/` | Two small ComfyUI nodes the app installs: one for GGUF prompt readers, one that turns generated audio into sound. |
 | `setup.command`, `Start Storyboard.command` | The installer and the launcher. |
 | `setup.bat`, `Start Storyboard.bat`, `windows/` | The same two for Windows (experimental), the scripts they run, and `windows/check.py`, which tries the app without a graphics card. |

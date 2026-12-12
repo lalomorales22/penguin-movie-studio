@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Characters · Penguin's Storyboard</title>
+<style>
+  :root {
+    --yellow: #ffd21e; --orange: #ff9d00; --ink: #1f2937; --dim: #6b7280; --line: #e5e7eb;
+    --sky: #fff4c2; --good: #0e9f6e; --bad: #e02424;
+    --hand: "Chalkboard SE", "Marker Felt", "Comic Sans MS", ui-rounded, sans-serif;
+    --round: ui-rounded, "SF Pro Rounded", -apple-system, system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); font: 15px/1.5 var(--round);
+    background: radial-gradient(1200px 520px at 50% -80px, #ffe98a 0%, var(--sky) 45%, #fffaf0 100%) no-repeat, #fffaf0; min-height: 100vh; }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px 16px 90px; }
+  a { color: #b45309; }
+  .dim { color: var(--dim); }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; }
+  h1 { font: 700 22px/1 var(--round); margin: 0; }
+  h1 a { display: flex; align-items: center; gap: 9px; color: inherit; text-decoration: none; }
+  h1 i { width: 26px; height: 26px; border-radius: 50%; background: var(--yellow); border: 2px solid var(--orange); display: inline-block; }
+  .appnav { display: inline-flex; background: #fff; border: 2px solid var(--ink); border-radius: 12px; overflow: hidden; box-shadow: 3px 3px 0 rgba(31,41,55,.12); }
+  .appnav a { padding: 7px 15px; font: 600 14px var(--round); color: var(--ink); text-decoration: none; }
+  .appnav a + a { border-left: 1px solid var(--line); }
+  .appnav a.on { background: var(--yellow); }
+  .appnav a:hover:not(.on) { background: #fff7d6; }
+  h3 { font: 700 18px var(--hand); margin: 22px 0 4px; }
+  p.lead { margin: 0 0 14px; font-size: 14px; max-width: 760px; }
+
+  .bar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; background: #fff; border: 1px solid var(--line);
+    border-radius: 14px; padding: 10px 14px; margin-bottom: 14px; position: sticky; top: 8px; z-index: 2; box-shadow: 0 4px 14px rgba(31,41,55,.06); }
+  .bar label { font-size: 14px; display: inline-flex; align-items: center; gap: 8px; }
+  input[type=search], select { font: 15px var(--round); padding: 6px 10px; border: 1px solid #cbd0d8; border-radius: 9px; background: #fff; color: var(--ink); }
+  input[type=search] { width: 230px; }
+  select { max-width: 330px; }
+  .bar .back { margin-left: auto; font-size: 14px; }
+  .count { font-size: 13px; }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+  .card.star { border-color: #f5c84c; box-shadow: 0 0 0 2px #ffe38a inset; }
+  .pic { display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; background: #f4f1e6; cursor: zoom-in; }
+  .pic img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
+  .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
+  .card h4 { margin: 0; font: 700 16px/1.3 var(--round); overflow-wrap: anywhere; }
+  .look { margin: 0; font-size: 13px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .from { margin: 0; font-size: 12.5px; color: var(--dim); overflow-wrap: anywhere; }
+  .starbtn { flex: none; border: 1px solid var(--line); background: #fff; border-radius: 9px; font-size: 17px; line-height: 1; padding: 4px 7px; cursor: pointer; color: #b8bcc4; }
+  .starbtn[aria-pressed=true] { color: #e0a100; border-color: #f5c84c; background: #fff7d6; }
+  .add { margin-top: auto; align-self: stretch; font: 600 14px var(--round); padding: 7px 10px; border-radius: 10px; border: 2px solid var(--ink);
+    background: var(--yellow); color: var(--ink); cursor: pointer; box-shadow: 2px 2px 0 rgba(31,41,55,.15); overflow-wrap: anywhere; }
+  .add:disabled { background: #f3f4f6; border-color: #cbd0d8; color: var(--dim); box-shadow: none; cursor: default; }
+  .empty { background: #fff; border: 1px dashed #cbd0d8; border-radius: 14px; padding: 26px; text-align: center; }
+
+  dialog { border: 0; border-radius: 16px; padding: 10px; max-width: min(92vw, 900px); }
+  dialog img { max-width: 100%; max-height: 82vh; display: block; }
+  dialog::backdrop { background: rgba(17, 24, 39, .6); }
+  #toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px;
+    border-radius: 12px; font-size: 14px; display: none; z-index: 5; max-width: 90vw; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+  #toast a { color: var(--yellow); margin-left: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1><a href="/" title="Back to your movies"><i></i>Penguin's Storyboard</a></h1>
+    <nav class="appnav" aria-label="Sections"><a href="/">Movies</a><a href="/characters" class="on">Characters</a><a href="/music/">Music</a><a href="/models">Models</a></nav>
+  </header>
+
+  <h3>Your characters</h3>
+  <p class="lead dim">Every character you have made a picture of, from every movie. Add one to a movie and it arrives with its name, its description and its picture, so it looks the same there. ★ keeps a favourite at the top.</p>
+
+  <div class="bar">
+    <label>Find <input type="search" id="find" placeholder="A name or a word" autocomplete="off"></label>
+    <label>Add to <select id="target"></select></label>
+    <span class="count dim" id="count"></span>
+    <a class="back" id="back" hidden></a>
+  </div>
+  <div class="cards" id="cards"><div class="empty dim">Looking through your movies…</div></div>
+</main>
+<dialog id="big"><img alt=""></dialog>
+<div id="toast" role="status"></div>
+<script>
+const $ = id => document.getElementById(id);
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v == null) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
+  return el;
+}
+function toast(msg, link) {
+  const t = $('toast'); t.replaceChildren(msg, ...(link ? [h('a', { href: link[1] }, link[0])] : []));
+  t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 8000);
+}
+async function post(path, body) {
+  const r = await fetch(path, { method: 'POST', headers: { 'X-Storyboard': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'That did not work.');
+  return j;
+}
+const quoted = s => '“' + s + '”';
+let G = { cards: [], movies: [], most: 20 }, target = new URLSearchParams(location.search).get('for') || '';
+
+async function load() {
+  try {
+    const r = await fetch('/api/gallery', { cache: 'no-store' });
+    if (!r.ok) throw new Error();
+    G = await r.json();
+  } catch (e) { $('cards').replaceChildren(h('div', { class: 'empty' }, 'The Storyboard app is not answering. Is it still running?')); return; }
+  if (target && !G.movies.some(m => m.id === target)) target = '';
+  renderBar(); renderCards();
+}
+const movie = () => G.movies.find(m => m.id === target);
+
+function renderBar() {
+  const sel = $('target');
+  sel.replaceChildren(h('option', { value: '' }, 'Choose a movie…'), ...G.movies.map(m => h('option', { value: m.id }, m.name)));
+  sel.value = target;
+  const m = movie(), back = $('back');
+  back.hidden = !m;
+  if (m) { back.href = '/#p=' + m.id; back.textContent = '← Back to ' + m.name; }
+}
+
+function renderCards() {
+  const words = $('find').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = G.cards.filter(c => {
+    const hay = [c.name, c.look, ...c.movies.map(m => m.name)].join(' ').toLowerCase();
+    return words.every(w => hay.includes(w));
+  });
+  const movies = new Set(G.cards.flatMap(c => c.movies.map(m => m.id))).size;
+  $('count').textContent = G.cards.length
+    ? (shown.length < G.cards.length ? `${shown.length} of ${G.cards.length} characters` : `${G.cards.length} character${G.cards.length === 1 ? '' : 's'} from ${movies} movie${movies === 1 ? '' : 's'}`) : '';
+  const box = $('cards');
+  if (!G.cards.length) {
+    box.replaceChildren(h('div', { class: 'empty dim' }, 'No characters with a picture yet. In a movie, add a character in the Characters box and make its picture (or use your own): it shows up here.'));
+    return;
+  }
+  if (!shown.length) { box.replaceChildren(h('div', { class: 'empty dim' }, 'No character matches those words.')); return; }
+  const m = movie();
+  box.replaceChildren(...shown.map(c => {
+    const where = c.movies.length === 1 ? 'From ' + quoted(c.movies[0].name)
+      : `In ${c.movies.length} movies: ` + c.movies.map(x => quoted(x.name)).join(', ');
+    const here = m && c.movies.some(x => x.id === m.id);
+    return h('div', { class: 'card' + (c.star ? ' star' : '') },
+      h('button', { class: 'pic', title: 'See it bigger', onclick: () => { $('big').querySelector('img').src = c.picture; $('big').showModal(); } },
+        h('img', { src: c.picture, alt: c.name, loading: 'lazy' })),
+      h('div', { class: 'body' },
+        h('div', { class: 'top' }, h('h4', {}, c.name),
+          h('button', { class: 'starbtn', 'aria-pressed': c.star ? 'true' : 'false', title: c.star ? 'Stop keeping it at the top' : 'Keep it at the top', onclick: () => star(c) }, c.star ? '★' : '☆')),
+        c.look && h('p', { class: 'look', title: c.look }, c.look),
+        h('p', { class: 'from' }, where),
+        h('button', { class: 'add', disabled: !m || here, title: !m ? 'Choose a movie at the top first' : here ? 'This character is already in that movie' : '', onclick: () => add(c) },
+          !m ? 'Choose a movie to add it to' : here ? 'Already in ' + quoted(m.name) : 'Add to ' + quoted(m.name))));
+  }));
+}
+
+async function star(c) {
+  try { await post('/api/gallery/star', { id: c.id, on: !c.star }); } catch (e) { toast(e.message); return; }
+  load();
+}
+
+async function add(c) {
+  const m = movie(); if (!m) { $('target').focus(); return; }
+  let replace = false;
+  if (m.cast.some(n => n.toLowerCase() === c.name.toLowerCase())) {
+    if (!confirm(`${quoted(m.name)} already has a character named ${c.name}.\n\nGive that character this picture and description instead? Its pictures until now are kept as earlier versions.`)) return;
+    replace = true;
+  } else if (m.cast.length >= G.most) {
+    toast(`${quoted(m.name)} already has ${G.most} characters, the most a movie can have. Remove one there first.`); return;
+  }
+  try {
+    const r = await post('/api/gallery/add', { project: m.id, id: c.id, replace });
+    toast(r.replaced ? `${r.name} in ${quoted(r.movie)} now has this picture and description.` : `${r.name} is in ${quoted(r.movie)} now. Use the name in the shots.`, ['Open the movie', '/#p=' + m.id]);
+  } catch (e) { toast(e.message); }
+  load();
+}
+
+$('target').addEventListener('change', e => {
+  target = e.target.value;
+  const u = new URL(location.href); if (target) u.searchParams.set('for', target); else u.searchParams.delete('for');
+  history.replaceState(null, '', u);
+  renderBar(); renderCards();
+});
+$('find').addEventListener('input', renderCards);
+$('big').addEventListener('click', e => { if (e.target === $('big')) $('big').close(); });
+load();
+</script>
+</body>
+</html>

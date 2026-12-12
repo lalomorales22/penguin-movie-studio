@@ -58,6 +58,7 @@ import voices  # the narrator: a movie's lines spoken on this computer (voices.p
 import captions  # words on the finished movie: captions and titles (captions.py)
 import scenes  # carrying a scene on from one shot into the next (scenes.py)
 import songs  # a song or voiceover of your own, made into shots (songs.py, song_worker.py)
+import gallery  # the Characters section: every character from every movie, to use again (gallery.py)
 
 PORT = int(os.environ.get("STORYBOARD_PORT", "8777"))
 HERE = Path(__file__).resolve().parent
@@ -331,7 +332,7 @@ def merge_cast(p, rows, rewritten=False):
         if prev:
             used.add(prev["id"])
             if not rewritten or prev.get("ref_own") or (prev.get("look") or "") == look:
-                for k in ("ref", "refs", "ref_own"):
+                for k in ("ref", "refs", "ref_own", "ref_from"):
                     if prev.get(k):
                         c[k] = prev[k]
         out.append(c)
@@ -2382,7 +2383,11 @@ def set_ref(p, c, src, own=False):
     c.setdefault("refs", []).append(name)
     c["ref"] = name
     c["ref_own"] = bool(own)
+    c.pop("ref_from", None)  # the gallery says where its pictures came from (gallery.py)
     save_project(p)
+
+
+GALLERY = gallery.Gallery(P, LOCK, DATA, media_dir, save_project, set_ref, new_id)
 
 
 def music_brief(idea, kind, look, shots):
@@ -3506,6 +3511,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail("Not found", 404)
         if path in ("/", "/index.html"):
             return self.send_file(HERE / "index.html")
+        if path in ("/characters", "/characters/"):
+            return self.send_file(HERE / "characters.html")
+        if path == "/api/gallery":
+            return self.send_json(GALLERY.view())
         if path == "/api/state":
             with LOCK:
                 body = json.dumps(state_view()).encode()
@@ -3590,6 +3599,8 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/music/"):
             return music.handle_post(self, path, raw)
         try:
+            if path.startswith("/api/gallery/"):
+                return self.send_json(GALLERY.handle_post(path, json.loads(raw.decode() or "{}") if raw else {}))
             if path.startswith("/models/api/"):
                 return self.send_json(models.handle_post(self, path, json.loads(raw.decode() or "{}") if raw else {}))
             if re.match(r"^/api/project/[A-Za-z0-9]+/soundtrack$", path):
