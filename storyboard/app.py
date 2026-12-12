@@ -4066,7 +4066,11 @@ class Handler(BaseHTTPRequestHandler):
                                 requeue_movie(pid)
                             save_state()
                             return {"added": 1}
-                        added = queue_shot(pid, s["id"], "image" if b.get("what") == "image" else "video")
+                        # (anything else used to film a video: a script asking for a "picture" queued videos instead)
+                        what = {"image": "image", "picture": "image", "video": "video", None: "video"}.get(b.get("what"))
+                        if not what:
+                            raise ValueError(f"Unknown thing to make: {b.get('what')!r}")
+                        added = queue_shot(pid, s["id"], what)
                         return {"added": len(added)}
                 raise ValueError("Unknown request")
 
