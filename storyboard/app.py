@@ -1194,7 +1194,7 @@ Return JSON with:
 - "characters": every character or important object that appears in more than one shot. For each one give "name" (one or two words) and "appearance": one sentence of plain visual facts only (what it is, age or size, build, colours, clothing, one distinctive feature). No personality, no backstory, and nothing about where they are or what they are doing (that belongs in the shots). Write it so that it reads correctly after "<name> is", for example "a small boxy silver robot with green glowing arms and round black eyes". That exact sentence is pasted into every shot the character is in, which is how they keep looking the same.
 - "shots": exactly {n} items, in order. For each one:
   - "who": the names of the characters visible in this shot, exactly as written in "characters". An empty list if there are none.
-  - "picture": what the camera sees in the first frame, written for a picture generator: who is there, what they are doing, where they are, the framing (wide shot, close-up and so on) and the time of day. 20 to 40 words. Always call characters by their names, never "the robot", "the girl" or "they". Do not describe what the characters look like again, and do not mention the art style.
+  - "picture": what the camera sees in the first frame, written for a picture generator: who is there, what they are doing, where they are, where each of them is looking (at each other, at someone or something in the scene), the framing (wide shot, close-up and so on) and the time of day. 20 to 40 words. Always call characters by their names, never "the robot", "the girl" or "they". Do not describe what the characters look like again, and do not mention the art style.
   - "motion": one sentence saying what moves during these {shot_seconds} seconds and how the camera moves. One simple action.
   - "narration": the line a narrator would say over this shot, 18 words at most.
 
@@ -2109,7 +2109,53 @@ def sentence(text):
 
 def picture_prompt(p, s, refs=()):
     lead = REF_LEAD if refs else ""
-    return " ".join(x for x in (lead, sentence(s.get("text")), cast_for(p, s, refs), sentence(p.get("style"))) if x)
+    return " ".join(x for x in (lead, sentence(s.get("text")), eyeline(p, s), cast_for(p, s, refs),
+                                sentence(p.get("style"))) if x)
+
+
+def partner(p, s, speaker):
+    """Whom a character speaking in this shot talks to: the one chosen to answer, else another character in the shot,
+    else whoever speaks in the shot just before or after (a conversation filmed as one close-up per line)."""
+    chosen = cast_named(p, s.get("reply_by"))
+    if chosen and chosen["name"].strip() != speaker:
+        return chosen["name"].strip()
+    named = {"who": s.get("who"), "text": f"{s.get('motion') or ''} {s.get('text') or ''}"}
+    other = next((c["name"].strip() for c in shot_cast(p, named) if c["name"].strip() != speaker), None)
+    if other:
+        return other
+    shots = p.get("shots") or []
+    i = next((k for k, x in enumerate(shots) if x.get("id") == s.get("id")), None)
+    for k in ((i - 1, i + 1) if i is not None else ()):
+        if 0 <= k < len(shots) and shots[k].get("speaker") and (shots[k].get("caption") or "").strip():
+            c = cast_named(p, shots[k].get("line_by")) or next(iter(shot_cast(p, shots[k])), None)
+            if c and c["name"].strip() != speaker:
+                return c["name"].strip()
+    return None
+
+
+def eyeline(p, s):
+    """Where the people in a conversation look: at each other, as in a film, not into the lens (with nothing said
+    about it the models had every speaker stare into the camera). Of two people, the one listed first in the
+    characters always looks toward the right of the picture and the other toward the left, so that close-ups of the
+    two cut together as if they face each other. Said without naming the camera: the video model has no negative
+    prompt, and naming a thing puts it in. "" for a shot with no character's line, and for a music video's singer."""
+    if s.get("song_at") is not None or not s.get("speaker") or not (s.get("caption") or "").strip():
+        return ""
+    first, _ = talkers(p, s)
+    if not cast_named(p, first):
+        return ""
+    other = partner(p, s, first)
+    if not other:
+        return f"{first} looks at the person {first} is talking to, who stands just out of the picture to one side."
+    order = [c["name"].strip() for c in p.get("cast") or []]
+    side = "right" if order.index(first) < order.index(other) else "left"
+    named = {"who": s.get("who"), "text": f"{s.get('motion') or ''} {s.get('text') or ''}"}
+    if any(c["name"].strip() == other for c in shot_cast(p, named)):
+        return f"{first} and {other} face each other and look into each other's eyes as they talk."
+    # (the listener's description is left out: given it, the picture model drew the listener whole in the picture
+    # and turned the speaker away into profile, the mouth hidden)
+    return (f"{first} is turned three-quarters toward the {side} of the picture and keeps looking at {other}, "
+            f"who stands just out of the picture on the {side}.")
 
 
 def ref_prompt(p, c):
@@ -2198,7 +2244,8 @@ def lips_sentence(p, s):
     reply = reply_of(s)
     if reply:
         out += f' Then {second} answers, saying: "{reply}"'
-    return out
+    look = eyeline(p, s)
+    return f"{out} {look}" if look else out
 
 
 def shot_seed(p, s, key):
