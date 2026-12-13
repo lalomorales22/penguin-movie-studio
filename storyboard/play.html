@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Take over · Penguin's Storyboard</title>
+<style>
+  /* the same look as the Movies page (index.html) */
+  :root {
+    --yellow: #ffd21e; --orange: #ff9d00; --ink: #1f2937; --dim: #6b7280; --line: #e5e7eb;
+    --sky: #fff4c2; --paper: #fffdf3; --navy: #232f4f; --good: #0e9f6e; --bad: #e02424;
+    --hand: "Chalkboard SE", "Marker Felt", "Comic Sans MS", ui-rounded, sans-serif;
+    --round: ui-rounded, "SF Pro Rounded", -apple-system, system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); font: 15px/1.5 var(--round); min-height: 100vh;
+    background: radial-gradient(1200px 520px at 50% -80px, #ffe98a 0%, var(--sky) 45%, #fffaf0 100%) no-repeat, #fffaf0; }
+  a { color: #b45309; }
+  .dim { color: var(--dim); }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 16px 16px 80px; }
+  header { display: flex; align-items: center; gap: 12px 20px; flex-wrap: wrap; }
+  h1 { font: 700 22px/1 var(--round); margin: 0; display: flex; align-items: center; gap: 9px; }
+  h1 a { color: inherit; text-decoration: none; display: flex; align-items: center; gap: 9px; }
+  h1 i { width: 26px; height: 26px; border-radius: 50%; background: var(--yellow); border: 2px solid var(--orange); display: inline-block; }
+  .appnav { display: inline-flex; background: #fff; border: 2px solid var(--ink); border-radius: 12px; overflow: hidden; box-shadow: 3px 3px 0 rgba(31,41,55,.12); }
+  .appnav a { padding: 7px 15px; font: 600 14px var(--round); color: var(--ink); text-decoration: none; }
+  .appnav a + a { border-left: 1px solid var(--line); }
+  .appnav a.on { background: var(--yellow); }
+  button { font: 600 14px var(--round); border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 9px; padding: 8px 13px; cursor: pointer; }
+  button:hover { border-color: #c4c9d2; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--yellow); border-color: var(--orange); box-shadow: 0 3px 0 var(--orange); transition: transform .08s, box-shadow .08s; }
+  button.primary:active:not(:disabled) { transform: translateY(3px); box-shadow: none; }
+  button.big { font-size: 17px; padding: 11px 22px; border-radius: 12px; }
+  button.small { padding: 4px 10px; font-size: 13px; font-weight: 500; }
+  button.danger:hover { color: var(--bad); border-color: #f8b4b4; }
+  textarea { width: 100%; resize: vertical; display: block; font: 16px/1.45 var(--hand); color: var(--ink); background: #fff;
+    border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; outline: none; }
+  textarea:focus { border-color: var(--orange); box-shadow: 0 0 0 2px #ffe08a; }
+  .back { display: inline-block; margin: 14px 0 6px; font-size: 14px; }
+  h2 { font: 700 24px var(--hand); margin: 0; }
+  p.sub { margin: 2px 0 12px; color: var(--dim); max-width: 820px; }
+  .banner { border-radius: 12px; padding: 10px 14px; margin: 0 0 12px; font: 15px var(--hand); }
+  .banner.todo { background: #fff3c4; border: 1px solid #f5d98a; color: #7a5200; }
+  .banner.err { background: #fde8e8; border: 1px solid #f8b4b4; color: #9b1c1c; }
+  .banner.test { background: #e0e7ff; border: 1px solid #c7d2fe; color: #312e81; }
+
+  /* the player: two videos on top of each other, so one plays while the next is ready behind it */
+  .theater { background: #111827; border-radius: 16px; padding: 12px; color: #fff; box-shadow: 5px 5px 0 rgba(31,41,55,.15); }
+  .screen { position: relative; width: 100%; aspect-ratio: 832 / 480; max-height: 66vh; margin: 0 auto; background: #000; border-radius: 9px; overflow: hidden; }
+  .screen video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; visibility: hidden; }
+  .screen video.on { visibility: visible; }
+  .screen .where { position: absolute; left: 10px; top: 10px; background: rgba(17,24,39,.72); padding: 3px 10px; border-radius: 999px;
+    font: 600 13px var(--round); pointer-events: none; max-width: calc(100% - 20px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .screen .frozen { position: absolute; right: 10px; top: 10px; background: var(--yellow); color: var(--ink); padding: 3px 10px;
+    border-radius: 999px; font: 700 13px var(--round); pointer-events: none; display: none; }
+  .bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  .bar .grow { flex: 1 1 200px; font-size: 13.5px; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+  .bar button:not(.primary) { background: #1f2937; color: #fff; border-color: #374151; }
+  .bar button:not(.primary):hover { border-color: #6b7280; }
+  .seek { width: 100%; margin-top: 8px; accent-color: var(--orange); }
+
+  /* steering */
+  .panel { background: var(--paper); border: 2px solid var(--ink); border-radius: 18px; padding: 16px 18px 18px; margin-top: 14px;
+    box-shadow: 5px 5px 0 rgba(31,41,55,.12); }
+  .panel h3 { font: 700 21px var(--hand); margin: 0; }
+  .panel .from { color: var(--dim); font-size: 14px; margin: 1px 0 10px; }
+  .ideas { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+  .ideas .idea { font: 15px var(--hand); background: #fff7d6; border-color: #f5d98a; text-align: left; }
+  .ideas .idea.on { background: var(--yellow); border-color: var(--orange); }
+  .ideas .note { font-size: 13px; color: var(--dim); flex-basis: 100%; }
+  .lengths { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 4px; }
+  .lengths label { display: flex; gap: 7px; align-items: center; border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 6px 11px; cursor: pointer; font-size: 14px; }
+  .lengths label.on { border-color: var(--orange); background: #fff7d6; }
+  .lengths small { color: var(--dim); }
+  .go { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  .go .what { font-size: 13.5px; color: var(--dim); flex: 1 1 260px; }
+  .spin { width: 15px; height: 15px; border-radius: 50%; border: 3px solid #fde68a; border-top-color: var(--orange); animation: spin 1s linear infinite; display: inline-block; vertical-align: -2px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* moves being filmed */
+  .making { background: #e0e7ff; border: 1px solid #c7d2fe; color: #312e81; border-radius: 14px; padding: 12px 14px; margin-top: 14px; }
+  .making b { font-family: var(--hand); font-size: 16px; }
+  .making .line { margin-top: 2px; font-size: 14px; }
+  .progress { height: 9px; background: #fff; border-radius: 999px; overflow: hidden; margin: 7px 0 4px; }
+  .progress i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--yellow), var(--orange)); transition: width 1.5s linear; }
+  .making + .making { margin-top: 8px; }
+
+  /* the branches */
+  h3.sec { font: 700 19px var(--hand); margin: 26px 0 2px; }
+  .tree { margin-top: 10px; }
+  .node { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 10px; background: #fff; border: 1px solid var(--line); border-radius: 13px; padding: 9px; margin-top: 8px; }
+  .node.here { border-color: var(--orange); box-shadow: 0 0 0 2px #ffe08a; }
+  .node .thumb { width: 112px; aspect-ratio: 832 / 480; border-radius: 8px; background: #f6f1dc center/cover no-repeat; display: grid; place-items: center; color: #b0a577; font: 13px var(--hand); }
+  .node .move { font: 16px/1.35 var(--hand); overflow-wrap: anywhere; }
+  .node .meta { font-size: 12.5px; color: var(--dim); margin-top: 1px; }
+  .node .meta.bad { color: var(--bad); }
+  .node .acts { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 6px; }
+  .kids { margin-left: 26px; padding-left: 12px; border-left: 2px dashed #e8dfb8; }
+  .root { background: var(--paper); border-color: #e8dfb8; }
+  .empty { color: var(--dim); font-size: 14px; padding: 8px 2px; }
+  #toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 12px;
+    font-size: 14.5px; display: none; z-index: 10; max-width: 90vw; box-shadow: 0 10px 30px -10px rgba(0,0,0,.5); }
+  #toast a { color: var(--yellow); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1><a href="/"><i></i>Penguin's Storyboard</a></h1>
+    <nav class="appnav" aria-label="Sections"><a href="/" class="on">Movies</a><a href="/characters">Characters</a><a href="/music/">Music</a><a href="/models">Models</a></nav>
+  </header>
+  <a class="back" id="back" href="/">← Back to the project</a>
+  <h2 id="title">Take over</h2>
+  <p class="sub" id="intro">Watch the movie. Press <b>Take over</b> at any moment, say what happens next, and the app films it from the frame on the screen. Then steer again from the end of the new clip. Every move is kept, so you can go back and try another way.</p>
+  <div id="banners"></div>
+  <div class="theater">
+    <div class="screen" id="screen">
+      <video id="va" playsinline preload="auto"></video>
+      <video id="vb" playsinline preload="auto"></video>
+      <div class="where" id="where"></div>
+      <div class="frozen" id="frozen">Paused here</div>
+    </div>
+    <input type="range" class="seek" id="seek" min="0" max="1000" value="0" aria-label="Where in this part">
+    <div class="bar">
+      <button id="playbtn">▶ Play</button>
+      <button class="primary big" id="takeover">Take over</button>
+      <button id="fromstart" title="Plays the movie from the beginning">⏮ From the start</button>
+      <span class="grow" id="clock"></span>
+    </div>
+  </div>
+  <div id="makingbox"></div>
+  <div class="panel" id="steer" hidden>
+    <h3 id="steerhead">What happens next?</h3>
+    <div class="from" id="steerfrom"></div>
+    <div class="ideas" id="ideas"></div>
+    <textarea id="move" rows="2" maxlength="400" placeholder="Or write it yourself: who does what, in a sentence or two. For example: the penguin slides down the ice on its belly."></textarea>
+    <div class="lengths" id="lengths"></div>
+    <div class="go">
+      <button class="primary big" id="filmit">Film it</button>
+      <button id="nevermind">Never mind</button>
+      <span class="what" id="whatnow"></span>
+    </div>
+  </div>
+  <h3 class="sec">Your branches</h3>
+  <div class="dim" style="font-size:14px">Every move you film is kept here. Watch any of them, and press Take over at any moment of it to steer a new way from there.</div>
+  <div class="tree" id="tree"></div>
+</div>
+<div id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e[k] = v; else if (k === 'style' && typeof v === 'object') Object.assign(e.style, v); else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(Infinity)) { if (kid == null || kid === false) continue; e.append(kid.nodeType ? kid : document.createTextNode(String(kid))); }
+  return e;
+}
+function toast(msg, link) {
+  const t = $('#toast'); t.replaceChildren(msg); if (link) t.append(' ', h('a', { href: link[1], target: '_blank' }, link[0]));
+  t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 9000);
+}
+async function api(path, body) {
+  let r;
+  try {
+    r = await fetch(path, body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Storyboard': '1' }, body: JSON.stringify(body) });
+  } catch (e) { throw new Error('The Storyboard app is not answering. Start it again with “Start Storyboard”.'); }
+  const j = await r.json().catch(() => ({ error: 'That did not work.' }));
+  if (!r.ok) throw new Error(j.error || 'That did not work.');
+  return j;
+}
+function fmtDur(s) {
+  s = Math.max(0, Math.round(s));
+  if (s < 90) return s < 45 ? 'under a minute' : '1 min';
+  const m = Math.round(s / 60);
+  if (m < 60) return m + ' min';
+  return Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '');
+}
+const about = s => s < 45 ? 'under a minute' : 'about ' + fmtDur(s);
+function clock(t) { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = t - m * 60; return m + ':' + (s < 10 ? '0' : '') + s.toFixed(1); }
+function fmtHM(hm) { const [a, b] = hm.split(':').map(Number); const d = new Date(); d.setHours(a, b, 0, 0); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+const short = (s, n = 60) => !s ? '' : s.length <= n ? s : s.slice(0, n - 2).replace(/\s+\S*$/, '') + '…';
+
+const PID = location.pathname.split('/')[2];
+let ST = null;                    // the state from /play/<id>/state
+const byId = {};                  // turn id -> turn
+let point = null;                 // where Take over was pressed: {from: 'movie' | turn id, at}
+let chosen = null;                // the idea picked: {label, words}
+let ideasSalt = 0;
+let awaiting = null;              // the move just sent: played as soon as it is filmed
+let current = null;               // the turn last watched or made (shown as "here" in the branches)
+const thisComputer = () => !ST || !ST.system || ST.system === 'Darwin' ? 'this Mac' : ST.system === 'Windows' ? 'this PC' : 'this computer';
+
+/* ---------- the player ---------- */
+// A path is a list of pieces: [{src, start, end (null: to its end), kind: 'movie' | 'turn', turn}], played one after
+// another. Two video elements take turns: one plays while the next piece waits, loaded, behind it.
+const VA = $('#va'), VB = $('#vb');
+let vid = VA, spare = VB, segs = [], si = 0;
+function setTime(v, t) {
+  const go = () => { try { v.currentTime = t; } catch (e) {} };
+  if (v.readyState >= 1) go(); else v.addEventListener('loadedmetadata', go, { once: true });
+}
+function load(v, seg) {
+  if (v.dataset.src !== seg.src) { v.src = seg.src; v.dataset.src = seg.src; v.load(); }
+  setTime(v, seg.start || 0);
+}
+function show(v) { VA.classList.toggle('on', v === VA); VB.classList.toggle('on', v === VB); }
+function play(list, autoplay = true) {
+  segs = list; si = 0;
+  vid.pause(); spare.pause();
+  load(vid, segs[0]); show(vid);
+  if (segs[1]) load(spare, segs[1]);
+  frozen(false);
+  if (autoplay) vid.play().catch(() => {});
+  label();
+}
+function next() {
+  if (si + 1 >= segs.length) { vid.pause(); atEnd(); return; }
+  vid.pause(); si++;
+  [vid, spare] = [spare, vid];
+  load(vid, segs[si]); show(vid); vid.play().catch(() => {});
+  if (segs[si + 1]) load(spare, segs[si + 1]);
+  label();
+}
+for (const v of [VA, VB]) {
+  v.addEventListener('ended', () => { if (v === vid) next(); });
+  v.addEventListener('play', () => { if (v === vid) { frozen(false); $('#playbtn').textContent = '❚❚ Pause'; } });
+  v.addEventListener('pause', () => { if (v === vid) $('#playbtn').textContent = '▶ Play'; });
+  v.addEventListener('loadedmetadata', () => { if (v === vid && v.videoWidth) $('#screen').style.aspectRatio = v.videoWidth + ' / ' + v.videoHeight; });
+}
+(function tick() {   // a piece that stops before the end of its file (where a move was taken over) hands on here
+  const s = segs[si];
+  if (s && !vid.paused && s.end != null && vid.currentTime >= s.end - 0.015) next();
+  if (s && !dragging) {
+    const a = s.start || 0, b = s.end != null ? s.end : (vid.duration || 0);
+    $('#seek').value = b > a ? Math.round(1000 * (vid.currentTime - a) / (b - a)) : 0;
+    $('#clock').textContent = (s.kind === 'movie' ? 'The movie' : 'This move') + ' · ' + clock(vid.currentTime) + (vid.duration ? ' of ' + clock(vid.duration) : '');
+  }
+  requestAnimationFrame(tick);
+})();
+let dragging = false;
+$('#seek').addEventListener('input', () => {
+  dragging = true; const s = segs[si]; if (!s) return;
+  const a = s.start || 0, b = s.end != null ? s.end : (vid.duration || 0);
+  setTime(vid, a + (b - a) * $('#seek').value / 1000 - (s.end != null && $('#seek').value == 1000 ? 0.05 : 0));
+});
+$('#seek').addEventListener('change', () => { dragging = false; });
+$('#playbtn').onclick = () => { if (!segs.length) return; if (vid.paused) { closeSteer(); vid.play().catch(() => {}); } else vid.pause(); };
+$('#fromstart').onclick = () => { closeSteer(); current = null; play([{ kind: 'movie', src: ST.movie.url, start: 0, end: null }]); drawTree(true); };
+function label() {
+  const s = segs[si]; if (!s) { $('#where').textContent = ''; return; }
+  if (s.kind === 'movie') { $('#where').textContent = 'The movie'; return; }
+  const t = byId[s.turn], n = t ? pathOf(t).length : 0;
+  $('#where').textContent = t ? `Move ${n}: ${short(t.move, 70)}` : 'A move';
+}
+function frozen(on, text) { const f = $('#frozen'); f.style.display = on ? 'block' : 'none'; if (text) f.textContent = text; }
+
+/* ---------- paths through the branches ---------- */
+function pathOf(t) { const out = []; while (t && out.length < 500) { out.unshift(t); t = byId[t.parent]; } return out; }
+// (a move remembers the movie it was taken over from: the movie may have been joined again since, into a new file)
+function movieSeg(start, end, url) { return { kind: 'movie', src: url || ST.movie.url, start, end }; }
+function turnSeg(t, start, end) { return { kind: 'turn', turn: t.id, src: t.video, start, end }; }
+function wholePath(t) {         // the movie from the start, then every move down to this one
+  const steps = pathOf(t), out = [movieSeg(0, steps[0].at, steps[0].movie)];
+  steps.forEach((x, i) => out.push(turnSeg(x, 0, i + 1 < steps.length ? steps[i + 1].at : null)));
+  return out;
+}
+function justThis(t) {          // three seconds before the move, for the way into it, then the move
+  const par = byId[t.parent], from = Math.max(0, t.at - 3);
+  return [par ? turnSeg(par, from, t.at) : movieSeg(from, t.at, t.movie), turnSeg(t, 0, null)];
+}
+const ready = t => pathOf(t).every(x => x.status === 'done');
+
+/* ---------- taking over ---------- */
+function atEnd() {
+  const s = segs[si];
+  takeOver(s.kind === 'movie' ? 'movie' : s.turn, vid.duration || s.end || 0, true, s.src);
+}
+$('#takeover').onclick = () => { const s = segs[si]; if (!s) return; vid.pause(); takeOver(s.kind === 'movie' ? 'movie' : s.turn, vid.currentTime, false, s.src); };
+function takeOver(from, at, ended, src) {
+  if (!ST || !ST.movie) return;
+  if (from !== 'movie' && !byId[from]) return;
+  point = { from, at, movie: from === 'movie' && src ? decodeURIComponent(src.split('/').pop()) : null };
+  chosen = null; ideasSalt = 0; $('#move').value = '';
+  const where = from === 'movie' ? `${clock(at)} into the movie` : `${clock(at)} into move ${pathOf(byId[from]).length}, “${short(byId[from].move, 50)}”`;
+  $('#steerhead').textContent = ended ? (from === 'movie' ? 'The movie is over. What happens next?' : 'What happens next?') : 'What happens next?';
+  $('#steerfrom').textContent = (ended ? 'From the very end, ' : 'From ') + where + '. The new clip starts on the frame you see.';
+  frozen(true, ended ? 'The end of this part' : 'Paused here');
+  $('#steer').hidden = false;
+  drawLengths(); drawWhatNow();
+  loadIdeas(false);
+  $('#steer').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function closeSteer() { $('#steer').hidden = true; point = null; frozen(false); }
+$('#nevermind').onclick = () => closeSteer();
+$('#move').addEventListener('input', () => { if (chosen && $('#move').value !== chosen.words) { chosen = null; markIdeas(); } });
+
+async function loadIdeas(writer) {
+  const box = $('#ideas');
+  if (writer) box.querySelector('.note')?.remove(), box.append(h('span', { class: 'note' }, h('span', { class: 'spin' }), ' Asking the writer… this takes about a minute.'));
+  const asked = point;
+  let r;
+  try { r = await api(`/api/play/${PID}/ideas`, { from: point.from, at: point.at, movie: point.movie, more: ideasSalt, writer }); }
+  catch (e) { toast(e.message); box.querySelector('.note')?.remove(); return; }
+  if (asked !== point) return;   // Take over was pressed somewhere else in the meantime
+  box.replaceChildren(...[
+    ...r.ideas.map(x => h('button', { class: 'idea', title: x.words !== x.label ? x.words : 'Use this idea', onclick: () => { chosen = x; $('#move').value = x.words; markIdeas(); } }, x.label)),
+    h('button', { class: 'small', title: 'Three other quick ideas', onclick: () => { ideasSalt++; loadIdeas(false); } }, 'Other ideas'),
+    (r.writer || writer) && !r.note && !r.from_writer ? h('button', { class: 'small', title: 'Asks the writing model for three ideas that fit the story. It loads the model, so it waits while a picture or clip is being made.', onclick: () => loadIdeas(true) }, 'Ask the writer (about a minute)') : null,
+    r.note ? h('span', { class: 'note' }, r.note) : r.from_writer ? h('span', { class: 'note' }, 'Ideas from the writer. Click one to use it; you can change the words before filming.') : null
+  ].filter(Boolean));
+  markIdeas();
+}
+function markIdeas() { document.querySelectorAll('#ideas .idea').forEach(b => b.classList.toggle('on', !!chosen && b.textContent === chosen.label)); }
+
+let length = null;
+function drawLengths() {
+  if (length == null) length = ST.default_length;
+  $('#lengths').replaceChildren(...ST.lengths.map(x => h('label', { class: x.seconds === length ? 'on' : '' },
+    h('input', { type: 'radio', name: 'len', checked: x.seconds === length, onchange: () => { length = x.seconds; drawLengths(); drawWhatNow(); } }),
+    `${x.seconds} seconds`, h('small', {}, ` · ${about(x.estimate)}`))));
+}
+function queueWords() {
+  const q = ST.queue, out = [];
+  if (q.mode === 'paused') out.push('The queue is paused, so nothing is being made right now: choose “Go now” at the top of the main page.');
+  else if (q.mode === 'night' && !q.running_now) out.push(`The queue is in Night mode, so this starts at ${fmtHM(q.night_start)}. Choose “Go now” on the main page to make it sooner.`);
+  if (q.busy) out.push(`First the job running now has to finish (${q.busy}: ${about(q.busy_left)} left).`);
+  return out.join(' ');
+}
+function drawWhatNow() {
+  const est = (ST.lengths.find(x => x.seconds === length) || {}).estimate || 0;
+  const what = ST.standin ? `Test mode: nothing is filmed, a piece of a clip already in this movie stands in after ${Math.round(ST.standin_wait)} seconds. A real move would take ${about(est)} with ${ST.engine}.`
+    : `${ST.engine} films it on ${thisComputer()}: ${about(est)}. A move is a few minutes of waiting, not a game played live; you can leave this page and come back.`;
+  $('#whatnow').textContent = [what, queueWords()].filter(Boolean).join(' ');
+  $('#filmit').disabled = !!ST.why_not;
+}
+$('#filmit').onclick = async () => {
+  const text = $('#move').value.trim();
+  if (!text) { toast('Say what happens next first, or pick one of the ideas.'); $('#move').focus(); return; }
+  const body = { from: point.from, at: point.at, movie: point.movie, seconds: length, words: text, move: chosen && chosen.words === text ? chosen.label : text };
+  $('#filmit').disabled = true;
+  try {
+    const r = await api(`/api/play/${PID}/turn`, body);
+    awaiting = r.turn; current = r.turn;
+    $('#steer').hidden = true;
+    frozen(true, 'Filming what happens next…');
+    await refresh();
+  } catch (e) { toast(e.message); }
+  $('#filmit').disabled = false;
+};
+
+/* ---------- moves being made ---------- */
+function statusLine(t) {
+  if (t.status === 'running') return `${t.phase || 'Filming'} · ${about(t.remaining || 0)} left`;
+  if (t.status === 'waiting') {
+    const q = queueWords(), held = ST.queue.mode === 'paused' || (ST.queue.mode === 'night' && !ST.queue.running_now);
+    return (held ? `Waiting, then ${about(t.estimate)} to film once the queue goes.` : t.ahead > 30 ? `Waiting its turn: starts in ${about(t.ahead)}, then ${about(t.estimate)} to film.` : `Starts in a moment, then ${about(t.estimate)} to film.`) + (q ? ' ' + q : '');
+  }
+  if (t.status === 'failed') return "Didn't work: " + (t.error || 'unknown problem');
+  if (t.status === 'cancelled' || t.status === 'stopped') return 'Stopped. It was not filmed.';
+  return '';
+}
+function drawMaking() {
+  const busy = ST.turns.filter(t => t.status === 'waiting' || t.status === 'running');
+  $('#makingbox').replaceChildren(...busy.map(t => h('div', { class: 'making', 'data-tid': t.id },
+    h('b', {}, (t.status === 'running' ? 'Filming: ' : 'Next up: ') + '“' + short(t.move, 90) + '”'), ` (${t.seconds} s)`,
+    t.status === 'running' ? h('div', { class: 'progress' }, h('i', { style: { width: Math.round(100 * (t.progress || 0)) + '%' } })) : null,
+    h('div', { class: 'line' }, statusLine(t), ' ',
+      h('button', { class: 'small danger', onclick: () => turnAct(t, 'stop') }, 'Stop')),
+    h('div', { class: 'line dim', style: { color: '#4c51bf', fontSize: '12.5px' } }, 'You can watch other branches meanwhile, or leave this page: the move is kept and waits for you here.'))));
+}
+
+/* ---------- the branches ---------- */
+let treeSig = '';
+function drawTree(force) {
+  const sig = JSON.stringify(ST.turns.map(t => [t.id, t.status, t.video, t.error])) + '|' + current;
+  if (!force && sig === treeSig) { updateMetas(); return; }
+  treeSig = sig;
+  const kids = p => ST.turns.filter(t => (t.parent || null) === p).sort((a, b) => a.at - b.at || a.created - b.created);
+  const branch = p => { const list = kids(p); return list.length ? h('div', { class: 'kids' }, list.map(t => [node(t), branch(t.id)])) : null; };
+  const root = h('div', { class: 'node root' }, h('div', { class: 'thumb' }, 'The movie'),
+    h('div', {}, h('div', { class: 'move' }, ST.name), h('div', { class: 'meta' }, `The finished movie · ${clock(ST.movie.seconds)}`),
+      h('div', { class: 'acts' }, h('button', { class: 'small', onclick: () => { closeSteer(); current = null; play([movieSeg(0, null)]); drawTree(true); } }, '▶ Watch'))));
+  $('#tree').replaceChildren(root, branch(null) || h('div', { class: 'empty' }, 'No moves yet. Press Take over while the movie plays.'));
+}
+function metaOf(t) {
+  const where = t.parent ? `${clock(t.at)} into the move before` : `${clock(t.at)} into the movie`;
+  if (t.status === 'done') return `From ${where} · ${t.seconds} s · ${t.made_by || ''}`;
+  return `From ${where} · ${statusLine(t)}`;
+}
+function updateMetas() { for (const t of ST.turns) { const m = document.querySelector(`[data-meta="${t.id}"]`); if (m) m.textContent = metaOf(t); } }
+function node(t) {
+  const done = t.status === 'done', canPlay = done && ready(t);
+  const acts = [];
+  if (done) acts.push(
+    h('button', { class: 'small', disabled: !canPlay, title: 'Plays the three seconds before this move, then the move', onclick: () => { closeSteer(); current = t.id; play(justThis(t)); drawTree(true); } }, '▶ Watch'),
+    h('button', { class: 'small', disabled: !canPlay, title: 'Plays the movie from the beginning and every move down to this one', onclick: () => { closeSteer(); current = t.id; play(wholePath(t)); drawTree(true); } }, 'Watch from the start'),
+    h('button', { class: 'small', disabled: !canPlay, title: 'Stops at the end of this move so you can say what happens next', onclick: () => { current = t.id; play([turnSeg(t, 0, null)], false); setTime(vid, 99999); drawTree(true); takeOver(t.id, t.length || 0, true); } }, 'Carry on from its end'),
+    h('button', { class: 'small', title: 'Films the same move once more from the same frame; the new take is kept beside this one', onclick: () => turnAct(t, 'again') }, 'Film it again'),
+    h('button', { class: 'small', disabled: !canPlay, title: "Puts the movie up to where it was taken over and every move of this path into one movie file in the project's exports", onclick: () => turnAct(t, 'save') }, 'Save as a movie'));
+  if (t.status === 'failed' || t.status === 'cancelled' || t.status === 'stopped') acts.push(h('button', { class: 'small', onclick: () => turnAct(t, 'retry') }, 'Try again'));
+  if (t.status === 'waiting' || t.status === 'running') acts.push(h('button', { class: 'small danger', onclick: () => turnAct(t, 'stop') }, 'Stop'));
+  acts.push(h('button', { class: 'small danger', onclick: () => turnAct(t, 'remove') }, 'Remove'));
+  return h('div', { class: 'node' + (current === t.id ? ' here' : ''), id: 'n' + t.id },
+    h('div', { class: 'thumb', style: t.frame ? { backgroundImage: `url("${t.frame}")` } : null }),
+    h('div', {}, h('div', { class: 'move' }, t.move),
+      h('div', { class: 'meta' + (t.status === 'failed' ? ' bad' : ''), 'data-meta': t.id }, metaOf(t)),
+      h('div', { class: 'acts' }, acts)));
+}
+async function turnAct(t, what) {
+  if (what === 'remove') {
+    const n = (function count(id) { return 1 + ST.turns.filter(x => x.parent === id).reduce((a, x) => a + count(x.id), 0); })(t.id);
+    if (!confirm(n > 1 ? `Remove this move and the ${n - 1} that grow out of it? Their clips are kept in the project's play/removed folder.` : "Remove this move? Its clip is kept in the project's play/removed folder.")) return;
+  }
+  if (what === 'save') toast('Putting this path together as one movie…');
+  try {
+    const r = await api(`/api/play/${PID}/turn/${t.id}/${what}`, {});
+    if (what === 'save') toast(`Saved: ${r.file} (${clock(r.seconds)}), in the project's exports.`, ['Open it', r.url]);
+    if (what === 'again') { awaiting = r.turn; current = r.turn; toast('A new take is lined up. It is kept beside the first one.'); }
+    if (what === 'stop' && awaiting === t.id) awaiting = null;
+    await refresh();
+  } catch (e) { toast(e.message); }
+}
+
+/* ---------- keeping up with the app ---------- */
+async function refresh() {
+  try { ST = await api(`/play/${PID}/state`); }
+  catch (e) { $('#banners').replaceChildren(h('div', { class: 'banner err' }, e.message)); return; }
+  for (const k of Object.keys(byId)) delete byId[k];
+  for (const t of ST.turns) byId[t.id] = t;
+  const b = [];
+  if (ST.standin) b.push(h('div', { class: 'banner test' }, `Test mode: moves are not filmed. A piece of a clip already in this movie stands in for each one, after ${Math.round(ST.standin_wait)} seconds, so the page can be tried while the graphics chip is busy.`));
+  if (ST.why_not) b.push(h('div', { class: 'banner err' }, 'Moves cannot be filmed here yet: ' + ST.why_not));
+  if (!ST.movie) b.push(h('div', { class: 'banner todo' }, 'This project has no finished movie yet. Make it on the project page first, then come back to take over.'));
+  $('#banners').replaceChildren(...b);
+  drawMaking(); drawTree(false);
+  if (!$('#steer').hidden) drawWhatNow();
+  if (awaiting && byId[awaiting]) {
+    const t = byId[awaiting];
+    if (t.status === 'done' && ready(t)) {
+      awaiting = null; current = t.id; drawTree(true);
+      if (vid.paused && $('#steer').hidden) { toast('Your move is ready.'); play([turnSeg(t, 0, null)]); }
+      else toast('Your move is ready: “' + short(t.move, 50) + '”. Find it in the branches below.');
+    } else if (['failed', 'cancelled', 'stopped'].includes(t.status)) { awaiting = null; frozen(false); toast(statusLine(t)); }
+  }
+  clearTimeout(refresh.t);
+  refresh.t = setTimeout(refresh, ST.turns.some(t => t.status === 'waiting' || t.status === 'running') ? 2000 : 10000);
+}
+
+(async function start() {
+  await refresh();
+  if (!ST) return;
+  document.title = 'Take over: ' + ST.name;
+  $('#title').textContent = 'Take over: ' + ST.name;
+  $('#back').href = '/#p=' + PID; $('#back').textContent = '← Back to ' + ST.name;
+  if (!ST.movie) { $('#takeover').disabled = $('#playbtn').disabled = $('#fromstart').disabled = true; return; }
+  const q = new URLSearchParams(location.search);
+  const at = parseFloat(q.get('at'));
+  play([movieSeg(0, null)], false);
+  if (!isNaN(at)) { setTime(vid, at); takeOver('movie', at, false); history.replaceState(null, '', location.pathname); }
+})();
+</script>
+</body>
+</html>

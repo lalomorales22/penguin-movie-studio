@@ -370,7 +370,7 @@ function renderQueue() {
       if (j.status === 'failed' || j.status === 'cancelled') acts.push(h('button', { class: 'small', onclick: () => act(`/api/job/${j.id}/retry`) }, 'Try again'));
       if (!['running', 'waiting'].includes(j.status)) acts.push(h('button', { class: 'small ghost', onclick: () => act(`/api/job/${j.id}/cancel`) }, 'Remove'));
       return h('div', { class: 'job ' + j.status, 'data-id': j.id },
-        h('div', { class: 'name', onclick: () => ST.projects.some(p => p.id === j.project) && go('project', j.project) }, j.label),
+        h('div', { class: 'name', onclick: () => ST.projects.some(p => p.id === j.project) && (j.kind === 'play' ? location.href = `/play/${j.project}` : go('project', j.project)) }, j.label),
         h('div', { class: 'meta' }), j.status === 'running' && h('div', { class: 'progress' }, h('i')), h('div', { class: 'acts' }, acts));
     }) : [h('div', { class: 'empty' }, 'Nothing here yet. Everything lines up here and is made one at a time: all the pictures first, then the videos, then the finished movie.')]));
   }
@@ -539,7 +539,10 @@ function buildProject(p, unit) {
     : p.script_error ? h('div', { class: 'banner err' }, 'The script could not be written: ' + p.script_error)
     : p.begin_error ? h('div', { class: 'banner err' }, 'The script is written, but the movie was not started: ' + p.begin_error) : null;
   const final = p.movie ? h('div', { class: 'final' },
-    h('div', { class: 'row' }, 'Your finished movie', h('button', { class: 'small', onclick: () => act(`/api/project/${p.id}/reveal`) }, 'Show the files')),
+    h('div', { class: 'row' }, 'Your finished movie', h('span', {},
+      // Take over (play.html): the movie stops where it is, and you say what happens next, like a game
+      h('button', { class: 'small primary', title: 'Stop the movie here and steer what happens next, like a game', onclick: e => { const v = e.target.closest('.final').querySelector('video'); v.pause(); location.href = `/play/${p.id}?at=${v.currentTime.toFixed(3)}`; } }, 'Take over ▶'), ' ',
+      h('button', { class: 'small', onclick: () => act(`/api/project/${p.id}/reveal`) }, 'Show the files'))),
     h('video', { src: `/movie/${p.id}/${p.movie}`, controls: true, playsinline: true, preload: 'metadata' })) : null;
   const head = h('div', { class: 'phead' },
     h('div', { class: 'row' },

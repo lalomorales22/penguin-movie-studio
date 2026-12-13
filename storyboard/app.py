@@ -57,6 +57,7 @@ import music  # the Music section (music.py and the music/ folder)
 import voices  # the narrator: a movie's lines spoken on this computer (voices.py)
 import captions  # words on the finished movie: captions and titles (captions.py)
 import scenes  # carrying a scene on from one shot into the next (scenes.py)
+import play  # Take over: steer a finished movie like a game, one filmed move at a time (play.py, play.html)
 import songs  # a song or voiceover of your own, made into shots (songs.py, song_worker.py)
 import gallery  # the Characters section: every character from every movie, to use again (gallery.py)
 
@@ -512,6 +513,8 @@ def job_params(job):
 
 
 def calib_key(job):
+    if job["kind"] == "play":
+        return play.calib_key(job)
     if job["kind"] == "image":
         return "image_ref" if job_refs(job) else "image"
     if job["kind"] == "ref":
@@ -557,6 +560,8 @@ def estimate(kind, shape_key, seconds=3, fast=False, refs=0, engine=None):
 
 
 def estimate_job(job):
+    if job["kind"] == "play":
+        return play.estimate_job(job)
     if job["kind"] == "movie":
         return 30
     if job["kind"] == "listen":  # measured on an M4: 32 seconds of song in 27 s; then the script, about 4 s a shot
@@ -1635,6 +1640,8 @@ def job_label(job):
     p = P.get(job["project"])
     if not p:
         return "(deleted project)"
+    if job["kind"] == "play":
+        return play.label(job)
     if job["kind"] == "movie":
         return f"Finished movie: {p['name']}"
     if job["kind"] == "listen":
@@ -2083,6 +2090,8 @@ def blocked(job):
     p = P.get(job["project"])
     if not p:
         return "The project was deleted."
+    if job["kind"] == "play":
+        return play.blocked(job)
     if job["kind"] == "movie":
         if any(j["project"] == p["id"] and j["kind"] in ("image", "video", "music", "sfx", "voice", "listen") and j["status"] in ("waiting", "running")
                for j in S["jobs"]):
@@ -2947,6 +2956,8 @@ def run_job(job):
         return run_sfx_job(job)
     if job["kind"] == "listen":
         return run_listen_job(job)
+    if job["kind"] == "play":
+        return play.run_turn(job)
     why = why_no("video" if job["kind"] == "video" else "picture")
     if why:  # say it in plain words before the engine answers with a list of file names
         raise JobFailed(why)
@@ -3601,6 +3612,8 @@ class Handler(BaseHTTPRequestHandler):
         if m and m.group(2) in P:
             folder = media_dir(m.group(2)) if m.group(1) == "media" else PROJECTS / m.group(2) / "exports"
             return self.send_file(folder / m.group(3))
+        if path.startswith("/play/") and play.handle_get(self, path, parse_qs(urlparse(self.path).query)):
+            return
         self.fail("Not found", 404)
 
     def voice_sample(self, voice, pitch=1.0):
@@ -3693,6 +3706,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(GALLERY.handle_post(path, json.loads(raw.decode() or "{}") if raw else {}))
             if path.startswith("/models/api/"):
                 return self.send_json(models.handle_post(self, path, json.loads(raw.decode() or "{}") if raw else {}))
+            if path.startswith("/api/play/"):
+                return self.send_json(play.handle_post(self, path, json.loads(raw.decode() or "{}") if raw else {}))
             if re.match(r"^/api/project/[A-Za-z0-9]+/soundtrack$", path):
                 return self.send_json(self.soundtrack(path.split("/")[3], raw))
             m = re.match(r"^/api/project/([A-Za-z0-9]+)/song$", path)
@@ -4294,6 +4309,7 @@ def main():
     if models.WINDOWS:
         calm_console()
     load_all()
+    play.attach(sys.modules[__name__])
     models.hooks["bake"] = start_bake
     models.hooks["baking"] = lambda: RUNTIME["bake"]["state"] in ("waiting", "running")
     for target in (worker, keep_awake, comfy_watch, progress_listener, ollama_watch):

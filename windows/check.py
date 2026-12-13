@@ -11,7 +11,8 @@ What it tries: the app starts and answers; the three pages and their script file
 LilyPond engraves a score and writes down its dynamics; a hidden browser turns that score into an audio file;
 ffmpeg joins two test clips into a movie through the app's own queue; a caption and a title are drawn onto
 that movie and a .srt file is written beside it; a scene is carried on from a clip's last frame (the new shot,
-the frame it starts from, and the finishing of a continued clip: first frame dropped, light kept steady); a
+the frame it starts from, and the finishing of a continued clip: first frame dropped, light kept steady); Take
+over (the play page, a move made from a paused frame by the stand-in, its path saved as one movie); a
 picture of your own becomes a character picture; a line of your own (a sound file) is heard in the movie; a voice
 is made from a recording, and not without a yes; without the voice maker the page says so plainly; the Models page
 reads this computer's drives; a second copy of the app steps aside; the keep-awake helper runs. With --engine the app also starts the picture and video engine
@@ -189,6 +190,7 @@ def main():
     port = free_port()
     env = dict(os.environ, STORYBOARD_DATA=str(data), STORYBOARD_PORT=str(port), STORYBOARD_NO_BROWSER="1",
                MUSIC_NO_FETCH="1", PYTHONUTF8="1",
+               STORYBOARD_PLAY_STANDIN="1", STORYBOARD_PLAY_STANDIN_SECONDS="1",   # Take over: no clip can be filmed here
                STORYBOARD_VOICE_ENGINE=str(data / "no-voice-maker"))   # as on a computer without the voice maker
     if ENGINE:  # the app starts an engine of its own, on the processor: enough to see that it starts
         env.update(COMFY_URL=f"http://127.0.0.1:{free_port()}", COMFY_EXTRA_ARGS="--cpu")
@@ -382,6 +384,33 @@ def main():
                 return f"{n0} frames became {n1}; {note}"
             assert abs(z1 - a1) < 3, f"the light was not kept: {a1:.0f} at the start, {z1:.0f} at the end ({note})"
             return f"{n0} frames became {n1}; brightness {a0:.0f} to {z0:.0f} before, {a1:.0f} to {z1:.0f} after"
+
+        @check("Take over: a move is made from a paused frame and its path saved as one movie")
+        def _():
+            # No clip can be filmed here: the app runs with the stand-in, which reuses a piece of a clip of the
+            # project and goes through the rest (the frame, the queue, the join, the saved movie) as a real move does.
+            body, kind = web.get(f"/play/{pid}", raw=True)
+            assert "text/html" in kind and b"Take over" in body, "the play page is not served"
+            st = web.get(f"/play/{pid}/state")
+            assert st["standin"] and st["movie"], "the play page has no movie to take over: " + str(st)[:300]
+            turn = web.post(f"/api/play/{pid}/turn", {"from": "movie", "at": 0.5, "move": "Pip spins around once", "seconds": 2})["turn"]
+            deadline = time.time() + 120
+            while True:
+                t = next(x for x in web.get(f"/play/{pid}/state")["turns"] if x["id"] == turn)
+                if t["status"] == "done":
+                    break
+                if t["status"] in ("failed", "cancelled", "stopped"):
+                    raise RuntimeError("the move was not made: " + str(t.get("error")))
+                if time.time() > deadline:
+                    raise RuntimeError("no move within 2 minutes")
+                time.sleep(1)
+            picture, kind = web.get(t["frame"], raw=True)
+            assert picture[:4] == b"\x89PNG", "the frame the move starts from is not a picture"
+            assert 1.9 < t["length"] < 2.1, f"the move is {t['length']} seconds long (2 expected, its doubled first frame dropped)"
+            saved = web.post(f"/api/play/{pid}/turn/{turn}/save", timeout=120)
+            length = seconds(data / "projects" / pid / "exports" / saved["file"])
+            assert 2.3 < length < 2.7, f"the saved path is {length:.2f} seconds long (0.5 of the movie and 2 of the move expected)"
+            return f"a move of {t['length']:.2f} s from the {t['source']}'s frame, saved as {saved['file']} ({length:.2f} s)"
 
         if VOICE:
             @check("the narrator reads two lines aloud and they are laid over the movie")
