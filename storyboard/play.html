@@ -18,11 +18,14 @@
     background: radial-gradient(1200px 520px at 50% -80px, #ffe98a 0%, var(--sky) 45%, #fffaf0 100%) no-repeat, #fffaf0; }
   a { color: #b45309; }
   .dim { color: var(--dim); }
-  .wrap { max-width: 1100px; margin: 0 auto; padding: 16px 16px 80px; }
-  header { display: flex; align-items: center; gap: 12px 20px; flex-wrap: wrap; }
-  h1 { font: 700 22px/1 var(--round); margin: 0; display: flex; align-items: center; gap: 9px; }
-  h1 a { color: inherit; text-decoration: none; display: flex; align-items: center; gap: 9px; }
-  h1 i { width: 26px; height: 26px; border-radius: 50%; background: var(--yellow); border: 2px solid var(--orange); display: inline-block; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 4px 16px 80px; }
+  /* The bar at the top is the same on every page (Movies, Characters, Music, Models, Take over), across the whole
+     window rather than in the page's centred column, so the title and the four links never move. */
+  .appbar { display: flex; align-items: center; gap: 10px 18px; flex-wrap: wrap; padding: 14px 18px 12px; min-height: 63px; }
+  .appbar .appnav { margin: 1px 0; }   /* the row is as tall as the queue buttons on Movies: the links sit at the same height */
+  .appbar h1, .apptitle { font: 700 22px/1 var(--round); margin: 0; display: flex; align-items: center; gap: 9px; white-space: nowrap; color: var(--ink); text-decoration: none; }
+  .appbar h1 a { color: inherit; text-decoration: none; display: flex; align-items: center; gap: 9px; }
+  .appbar h1 i, .apptitle i { width: 26px; height: 26px; border-radius: 50%; background: var(--yellow); border: 2px solid var(--orange); display: inline-block; flex: none; }
   .appnav { display: inline-flex; background: #fff; border: 2px solid var(--ink); border-radius: 12px; overflow: hidden; box-shadow: 3px 3px 0 rgba(31,41,55,.12); }
   .appnav a { padding: 7px 15px; font: 600 14px var(--round); color: var(--ink); text-decoration: none; }
   .appnav a + a { border-left: 1px solid var(--line); }
@@ -106,11 +109,11 @@
 </style>
 </head>
 <body>
+<header class="appbar">
+  <h1><a href="/"><i></i>Penguin's Storyboard</a></h1>
+  <nav class="appnav" aria-label="Sections"><a href="/" class="on">Movies</a><a href="/characters">Characters</a><a href="/music/">Music</a><a href="/models">Models</a></nav>
+</header>
 <div class="wrap">
-  <header>
-    <h1><a href="/"><i></i>Penguin's Storyboard</a></h1>
-    <nav class="appnav" aria-label="Sections"><a href="/" class="on">Movies</a><a href="/characters">Characters</a><a href="/music/">Music</a><a href="/models">Models</a></nav>
-  </header>
   <a class="back" id="back" href="/">← Back to the project</a>
   <h2 id="title">Take over</h2>
   <p class="sub" id="intro">Watch the movie. Press <b>Take over</b> at any moment, say what happens next, and the app films it from the frame on the screen. Then steer again from the end of the new clip. Every move is kept, so you can go back and try another way.</p>

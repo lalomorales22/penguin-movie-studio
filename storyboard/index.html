@@ -18,10 +18,15 @@
     background: radial-gradient(1200px 520px at 50% -80px, #ffe98a 0%, var(--sky) 45%, #fffaf0 100%) no-repeat, #fffaf0; }
   a { color: #b45309; }
   .dim { color: var(--dim); }
-  .wrap { max-width: 1320px; margin: 0 auto; padding: 16px 16px 0; }
-  header { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; }
-  h1 { font: 700 22px/1 var(--round); margin: 0; display: flex; align-items: center; gap: 9px; cursor: pointer; }
-  h1 i { width: 26px; height: 26px; border-radius: 50%; background: var(--yellow); border: 2px solid var(--orange); display: inline-block; }
+  .wrap { max-width: 1320px; margin: 0 auto; padding: 4px 16px 0; }
+  /* The bar at the top is the same on every page (Movies, Characters, Music, Models, Take over), across the whole
+     window rather than in the page's centred column, so the title and the four links never move. */
+  .appbar { display: flex; align-items: center; gap: 10px 18px; flex-wrap: wrap; padding: 14px 18px 12px; min-height: 63px; }
+  .appbar .appnav { margin: 1px 0; }   /* the row is as tall as the queue buttons on Movies: the links sit at the same height */
+  .appbar h1, .apptitle { font: 700 22px/1 var(--round); margin: 0; display: flex; align-items: center; gap: 9px; white-space: nowrap; color: var(--ink); text-decoration: none; }
+  .appbar h1 a { color: inherit; text-decoration: none; display: flex; align-items: center; gap: 9px; }
+  .appbar h1 i, .apptitle i { width: 26px; height: 26px; border-radius: 50%; background: var(--yellow); border: 2px solid var(--orange); display: inline-block; flex: none; }
+  #home { cursor: pointer; }
 
   button { font: 600 14px var(--round); border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 9px; padding: 8px 13px; cursor: pointer; }
   button:hover { border-color: #c4c9d2; }
@@ -184,8 +189,7 @@
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
+<header class="appbar">
     <h1 id="home"><i></i>Penguin's Storyboard</h1>
     <nav class="appnav" aria-label="Sections"><a href="/" class="on">Movies</a><a href="/characters">Characters</a><a href="/music/">Music</a><a href="/models">Models</a></nav>
     <div class="mode">
@@ -197,7 +201,8 @@
       </div>
       <span class="hours" id="hours">from <input type="time" id="nstart"> to <input type="time" id="nend"></span>
     </div>
-  </header>
+</header>
+<div class="wrap">
   <div class="bubble"><span id="say">One moment…</span><span class="pill" id="awake"></span><span class="pill" id="engine"></span></div>
 </div>
 <div class="layout">

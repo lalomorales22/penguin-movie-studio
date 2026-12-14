@@ -22,9 +22,11 @@ h2 { font: 700 17px/1 var(--hand); margin: 0; white-space: nowrap; }
 :focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
 
 /* The app's own bar: title, the three sections, and the movie this music belongs to */
-.appbar { display: flex; align-items: center; gap: 10px 16px; padding: 8px 14px; flex-wrap: wrap; background: linear-gradient(#ffe98a, var(--sky)); border-bottom: 1px solid var(--edge); }
-.apptitle { font: 700 19px/1 var(--round); color: var(--ink); text-decoration: none; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
-.apptitle i { width: 22px; height: 22px; border-radius: 50%; background: var(--yellow); border: 2px solid var(--orange); display: inline-block; }
+/* the same bar, padding, title and gaps as on the other pages, so the title and the four links never move */
+.appbar { display: flex; align-items: center; gap: 10px 18px; padding: 14px 18px 12px; min-height: 63px; flex-wrap: wrap; background: linear-gradient(#ffe98a, var(--sky)); border-bottom: 1px solid var(--edge); }
+.appbar .appnav { margin: 1px 0; }   /* the row is as tall as the queue buttons on Movies: the links sit at the same height */
+.apptitle { font: 700 22px/1 var(--round); color: var(--ink); text-decoration: none; display: flex; align-items: center; gap: 9px; white-space: nowrap; margin: 0; }
+.apptitle i { width: 26px; height: 26px; border-radius: 50%; background: var(--yellow); border: 2px solid var(--orange); display: inline-block; flex: none; }
 .appnav { display: inline-flex; background: #fff; border: 2px solid var(--ink); border-radius: 12px; overflow: hidden; box-shadow: 3px 3px 0 rgba(31,41,55,.12); }
 .appnav a { padding: 7px 15px; font: 600 14px var(--round); color: var(--ink); text-decoration: none; }
 .appnav a + a { border-left: 1px solid var(--line); }
@@ -222,7 +224,7 @@ input[type=checkbox] { accent-color: var(--orange); }
 /* Gallery */
 body.gallery { display: block; overflow: auto; height: auto; min-height: 100%;
   background: radial-gradient(1200px 520px at 50% -80px, #ffe98a 0%, var(--sky) 45%, #fffaf0 100%) no-repeat, #fffaf0; }
-body.gallery .appbar { background: transparent; border-bottom: 0; padding: 14px 20px 0; }
+body.gallery .appbar { background: transparent; border-bottom: 0; }
 body.gallery.has-player { padding-bottom: 130px; }
 .g-top { display: flex; align-items: baseline; gap: 14px; padding: 16px 22px 4px; flex-wrap: wrap; }
 .g-top h1 { font: 700 30px/1 var(--hand); margin: 0; color: var(--ink); }
