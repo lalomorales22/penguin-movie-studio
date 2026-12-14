@@ -16,7 +16,9 @@ Two settings, both optional (environment variables):
 Safety:
   - It talks to the app only, never to ComfyUI or Ollama.
   - Before it starts heavy work it asks the app whether ComfyUI is busy with work that is not the app's own (a film
-    kit, for example), and it looks at this computer's memory. It refuses, with the reason, when either is busy.
+    kit, for example), looks for other programs at work (Blender rendering, a kit script from the demos, a second ComfyUI),
+    reads the end of the app's ComfyUI log for a recent crash, and looks at this computer's memory. It refuses, with
+    the reason, when any of them says that something else is at work.
     Work that only waits in the queue (paused, or night mode before the night) needs no check.
   - Nothing is deleted without confirm: true in the call. A deleted movie goes to the app's trash folder.
 
@@ -67,10 +69,16 @@ IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".heic")
 PICTURE_SIZES = {"small": 512, "medium": 768, "large": 1024}
 CAST_TAG = "cast:"   # a line spoken in a character's own voice is "cast:<character id>" in the app
 OTHERS_QUIET = 1800  # seconds: work of others in ComfyUI that ended more recently than this may be a film kit between clips
+CRASH_QUIET = 1800   # seconds: after ComfyUI crashed, whatever made it crash may still be at work, and cannot be seen
+CRASH_WORDS = ("Fatal Python error", "Segmentation fault", "Bus error", "Illegal instruction")
+STARTED_WORDS = ("Starting server", "To see the GUI go to")   # what ComfyUI writes to its log when it starts
 SONG_TOOLS = HERE.parent / "song-engine" / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 # For mcp_check.py only, which runs the app on a stand-in engine: what to take the memory pressure to be. Never set it
 # in an AI app's settings: it would hide the real memory from the safety check.
 TEST_MEMORY = os.environ.get("STORYBOARD_MCP_TEST_MEMORY", "").strip().lower()
+# Also for mcp_check.py only: the programs to take as running ("pid command line" a line; empty for none), so its
+# stand-in world does not depend on what else runs on the computer. Never set it in an AI app's settings either.
+TEST_PROGRAMS = os.environ.get("STORYBOARD_MCP_TEST_PROGRAMS")
 
 INSTRUCTIONS = """Penguin Movie Studio makes short films on this computer: pictures (Qwen-Image), videos (Wan 2.2 or \
 LTX 2.5), music, sounds and narration, joined into one finished movie. All work goes through the app's queue, one job \
@@ -81,8 +89,8 @@ get_movie to read the script, change_shot and change_character to improve it, ma
 to check them, make what="videos", then make what="finished_movie" (or make what="everything" for all of it at once), \
 and finished_movie to find the file. Tools that start work return at once: follow progress with studio_status.
 
-Heavy work is refused while ComfyUI is busy with work that is not the app's own (a film kit, for example) or while \
-memory is under pressure: tell the user why and wait. Nothing is deleted without confirm=true, so ask the user first. \
+Heavy work is refused while something else uses ComfyUI or the graphics chip (a film kit, Blender rendering, a \
+second ComfyUI, or shortly after ComfyUI crashed) or while memory is under pressure: tell the user why and wait. Nothing is deleted without confirm=true, so ask the user first. \
 Never set user_says_nothing_else_is_running unless the user has said so in this conversation."""
 
 
@@ -346,14 +354,168 @@ def memory():
     return out
 
 
-def heavy_check(st, starts_now, user_says=False):
+def comfy_crash(path=None, now=None):
+    """When the app's ComfyUI log (comfyui.log in its data folder) ends in a crash: {"ago": seconds since, "what": the
+    crash's first line}. None when it does not, or when ComfyUI started again after it. A crash often means that
+    something else was using ComfyUI or the graphics chip, and ComfyUI's memory of that work went with it."""
+    f = Path(path) if path else DATA / "comfyui.log"
+    try:
+        info = f.stat()
+        with open(f, "rb") as fh:
+            fh.seek(max(0, info.st_size - 65536))
+            tail = fh.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    at = max(tail.rfind(w) for w in CRASH_WORDS)
+    if at < 0 or max(tail.rfind(w) for w in STARTED_WORDS) > at:
+        return None
+    line = tail[tail.rfind("\n", 0, at) + 1:].splitlines()[0].strip()
+    return {"ago": max(0.0, (now or time.time()) - info.st_mtime), "what": line[:120]}
+
+
+_BLENDER = re.compile(r"(?:\S*[/\\])?blender(?:\.exe)?(?=\s|$)|.*?\.app/Contents/MacOS/Blender(?=\s|$)", re.I)
+_SCRIPT = re.compile(r"(?:^|\s)(\S+\.(?:sh|py|command))(?=\s|$)")
+
+
+def _program_lines():
+    """"pid command line" for each program running now (on Windows "pid image name"); [] when it cannot be read."""
+    if TEST_PROGRAMS is not None:
+        return [line for line in TEST_PROGRAMS.splitlines() if line.strip()]
+    try:
+        if os.name == "nt":
+            out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace",
+                                 timeout=15).stdout
+            rows = []
+            for line in out.splitlines():
+                cells = [c.strip().strip('"') for c in line.split('","')]
+                if len(cells) > 1 and cells[1].isdigit():
+                    rows.append(f"{cells[1]} {cells[0]}")
+            return rows
+        out = subprocess.run(["ps", "axww", "-o", "pid=,args="], capture_output=True, text=True, errors="replace",
+                             timeout=15).stdout
+        return [line.strip() for line in out.splitlines() if line.strip()]
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log("could not list the programs running:", e)
+        return []
+
+
+def _folders(pids):
+    """{pid: the folder it runs in} for these programs (Mac and Linux)."""
+    out = {}
+    if not pids or os.name == "nt":
+        return out
+    if Path("/proc").is_dir():
+        for pid in pids:
+            try:
+                out[pid] = os.readlink(f"/proc/{pid}/cwd")
+            except OSError:
+                pass
+        return out
+    try:
+        text = subprocess.run(["/usr/sbin/lsof", "-a", "-d", "cwd", "-p", ",".join(map(str, pids)), "-Fpn"],
+                              capture_output=True, text=True, errors="replace", timeout=15).stdout
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log("could not read where programs run:", e)
+        return out
+    pid = None
+    for line in text.splitlines():
+        if line[:1] == "p" and line[1:].isdigit():
+            pid = int(line[1:])
+        elif line[:1] == "n" and pid is not None:
+            out[pid] = line[1:]
+    return out
+
+
+def other_programs(comfy_state=None, lines=None, folders=None):
+    """Programs at work now beside the app that use the graphics chip or steer ComfyUI: [{"what", "pid", "hard"}].
+
+    hard: plainly at work: Blender rendering without a window, a kit script (a film kit's or a test's, run from the
+    data folder's demos; one that only serves files, serve*.py or http*.py, is left out), a ComfyUI beside the one the
+    app uses. Not hard: Blender open with a window, which may be idle.
+    Mac and Linux read each program's command line, and the folder it runs in when it was started by a short name;
+    Windows can only see that Blender is open. comfy_state: the app's ComfyUI (up, starting or down). lines and
+    folders are for the self-test."""
+    lines = _program_lines() if lines is None else lines
+    demos = os.path.realpath(DATA / "demos")
+    me, found, comfies, ask = os.getpid(), [], [], {}
+
+    def kit(path):   # the script's name under demos when it is a kit script at work, else None
+        name = None
+        if os.path.isabs(path):
+            full = os.path.realpath(path)
+            if full.startswith(demos + os.sep):
+                name = os.path.relpath(full, demos).replace(os.sep, "/")
+        if name is None:
+            m = re.search(r"(?:^|/)data/demos/(.+)$", path.replace("\\", "/"))
+            name = m.group(1) if m else None
+        return None if name is None or name.rsplit("/", 1)[-1].lower().startswith(("serve", "http")) else name
+
+    for line in lines:
+        pid, _, args = line.strip().partition(" ")
+        args = args.strip()
+        if not pid.isdigit() or int(pid) == me or not args:
+            continue
+        pid, exe = int(pid), re.split(r"[/\\]", args.split()[0])[-1].lower()
+        if _BLENDER.match(args):
+            rendering = bool(re.search(r"\s(?:-b|--background)(?=\s|$)", args))
+            found.append({"pid": pid, "hard": rendering, "what": f"Blender rendering without a window (pid {pid})"
+                          if rendering else f"Blender, open (pid {pid}), which may be rendering"})
+        elif re.search(r"(?:^|\s)main\.py(?=\s|$)", args):
+            if "comfyui" in args.lower():
+                comfies.append((pid, args))
+            else:
+                ask[pid] = ("comfy", args)
+        else:
+            scripts = _SCRIPT.findall(args)
+            name = next((n for n in map(kit, scripts) if n), None)
+            if name:
+                found.append({"pid": pid, "hard": True, "what": f"the kit script demos/{name} (pid {pid})"})
+            elif scripts and not os.path.isabs(scripts[0]) and (exe in ("sh", "bash", "zsh", "dash")
+                                                                 or exe.startswith("python")):
+                ask[pid] = ("script", scripts[0])
+    if ask:
+        folders = _folders(sorted(ask)) if folders is None else folders
+        for pid, (kind, what) in ask.items():
+            where = folders.get(pid)
+            if not where:
+                continue
+            if kind == "comfy":
+                if "comfyui" in where.lower():
+                    comfies.append((pid, what))
+            elif kit(os.path.join(where, what)):
+                found.append({"pid": pid, "hard": True,
+                              "what": f"the kit script demos/{kit(os.path.join(where, what))} (pid {pid})"})
+    if len(comfies) > (1 if comfy_state in ("up", "starting") else 0):
+        pids = ", ".join(str(p) for p, _ in comfies)
+        ports = ", ".join(m.group(1) for _, a in comfies for m in [re.search(r"--port[ =](\d+)", a)] if m)
+        where = f"pid{'s' if len(comfies) > 1 else ''} {pids}" + (f", port{'s' if ',' in ports else ''} {ports}"
+                                                                  if ports else "")
+        found.append({"pid": [p for p, _ in comfies], "hard": True,
+                      "what": (f"a second ComfyUI beside the app's ({where})" if comfy_state in ("up", "starting")
+                               else f"a ComfyUI the app does not use ({where})")})
+    return found
+
+
+def seen_now(st):
+    """What the heavy-work check looks at besides the app's state: a recent ComfyUI crash, and other programs at work."""
+    return {"crash": comfy_crash(), "programs": other_programs(st.get("comfy"))}
+
+
+def heavy_check(st, starts_now, user_says=False, seen=None):
     """None when heavy work may start now, else the plain reason why not.
 
     starts_now: would the work start at once (the queue runs now), or only wait in the queue (paused, or night mode
-    before the night)? Work that waits needs no check. user_says: the user said nothing else is using ComfyUI; it
-    stands in only for what the app cannot see, never for work or memory pressure that can be seen."""
+    before the night)? Work that waits needs no check. user_says: the user said nothing else is using ComfyUI or the
+    graphics chip; it stands in only for what cannot be seen (work that ended, a crash, a Blender window that may be
+    idle), never for work, programs or memory pressure that can be seen. seen: seen_now(st), when already read."""
     if not starts_now:
         return None
+    seen = seen if seen is not None else seen_now(st)
+    hard = [p["what"] for p in seen["programs"] if p["hard"]]
+    if hard:
+        return (f"Another program is at work on this computer: {'; '.join(hard)}. It uses ComfyUI or the graphics "
+                "chip, so starting heavy work now could freeze or crash this computer. Wait until it is done "
+                "(studio_status lists what runs), or ask the user.")
     if "comfy_queue" not in st:
         if not user_says:
             return ("This copy of the app is older than the MCP server, so it cannot say whether ComfyUI is busy with "
@@ -377,6 +539,18 @@ def heavy_check(st, starts_now, user_says=False):
                     f"crash this computer. Wait until nothing else has used ComfyUI for {OTHERS_QUIET // 60} minutes, "
                     "or ask the user. If the user tells you that nothing else is filming or using ComfyUI, call again "
                     "with user_says_nothing_else_is_running set to true.")
+    crash = seen["crash"]
+    if crash and crash["ago"] < CRASH_QUIET and not user_says:
+        return (f"ComfyUI stopped with a crash {span(crash['ago'])} ago ({crash['what']}). A crash like that often "
+                "means that something else was using ComfyUI or the graphics chip, and what it was cannot be seen any "
+                f"more. Wait until {CRASH_QUIET // 60} minutes have passed since the crash, or ask the user. If the "
+                "user tells you that nothing else is using ComfyUI or the graphics chip, call again with "
+                "user_says_nothing_else_is_running set to true (the app starts ComfyUI again by itself).")
+    soft = [p["what"] for p in seen["programs"] if not p["hard"]]
+    if soft and not user_says:
+        return (f"{'; '.join(soft)}. If it is rendering, starting heavy work now could freeze or crash this computer. "
+                "Ask the user. If they tell you that it is not rendering and nothing else is using the graphics chip, "
+                "call again with user_says_nothing_else_is_running set to true.")
     app_busy = any(j.get("status") == "running" for j in st.get("jobs") or [])
     mem = memory()
     if mem["pressure"] in ("warning", "critical") and not app_busy:
@@ -630,7 +804,8 @@ def t_studio_status(a):
         q = st["comfy_queue"]
         cq = {"running": q.get("running"), "waiting": q.get("waiting"), "not_the_apps_own": q.get("others"),
               "work_of_others_ended": f"{span(q['others_ended'])} ago" if q.get("others_ended") is not None else "not lately"}
-    why = heavy_check(st, True)
+    seen = seen_now(st)
+    why = heavy_check(st, True, seen=seen)
     nar = st.get("narrator") or {}
     left = sum(j.get("remaining", j.get("estimate") or 0) if j["status"] == "running" else j.get("estimate") or 0
                for j in running + waiting)
@@ -657,7 +832,9 @@ def t_studio_status(a):
         "time_left": span(left) if left else None,
         "all_done_at": clock(st.get("finish_at")) if not p else None,
         "failed": [job_line(j) for j in failed[-10:]],
-        "comfyui": {"state": st.get("comfy"), "queue": cq},
+        "comfyui": {"state": st.get("comfy"), "queue": cq,
+                    "last_crash": f"{span(seen['crash']['ago'])} ago: {seen['crash']['what']}" if seen["crash"] else None},
+        "other_programs": [p["what"] for p in seen["programs"]],
         "memory": memory(),
         "heavy_work_may_start": why is None,
         "why_not": why,
@@ -1611,7 +1788,8 @@ def tool(name, title, fn, about, props, required=(), read_only=False, destructiv
 tool("studio_status", "Studio status", t_studio_status,
      "What Penguin Movie Studio is doing now, and what it can do: the queue mode (now, night or paused), the job being "
      "made with its progress, the jobs waiting and when all should be done, recent failures, whether ComfyUI (the "
-     "picture and video engine) is busy with work that is not the app's own, how much memory is free, what is "
+     "picture and video engine) is busy with work that is not the app's own, whether other programs are at work "
+     "(Blender, a film kit, a second ComfyUI) or ComfyUI crashed lately, how much memory is free, what is "
      "installed, and whether heavy work may start now. Call it first, and whenever you want to know how work is going. "
      "It changes nothing.",
      {"movie": prop("string", "Optional: show only the jobs of this movie (its id or name).")}, read_only=True)
@@ -1619,7 +1797,7 @@ tool("set_queue_mode", "Set the queue mode", t_set_queue_mode,
      'Choose when the queue works. "now": jobs start at once, one after another. "night": jobs start only between '
      'night_start and night_end (for example 22:00 to 07:00) and the computer is kept awake. "paused": nothing new '
      'starts; a job already running finishes. Switching to "now" (or to "night" inside the night hours) while jobs '
-     "wait is refused when ComfyUI is busy with other work or memory is under pressure.",
+     "wait is refused when other work uses ComfyUI or the graphics chip, or memory is under pressure.",
      {"mode": prop("string", "now, night or paused.", enum=["now", "night", "paused"]),
       "night_start": prop("string", "Optional: when night mode starts, like 22:00."),
       "night_end": prop("string", "Optional: when night mode ends, like 07:00."),
@@ -1642,8 +1820,8 @@ tool("make_movie_from_idea", "Make a movie from an idea", t_make_movie_from_idea
      "writes the title, the look, the characters and every shot. It starts at once, even when the queue is paused, and "
      "takes a few minutes: call get_movie until writing_script is false, then read the shots. With begin=true the app "
      "also queues every picture and video and the finished movie as soon as the script is written (many hours of "
-     "work). With song_file it makes a music video cut to the user's own song instead. Refused while ComfyUI is busy "
-     "with other work or memory is under pressure. To write the shots yourself instead, use create_movie.",
+     "work). With song_file it makes a music video cut to the user's own song instead. Refused while other work "
+     "uses ComfyUI or the graphics chip, or memory is under pressure. To write the shots yourself instead, use create_movie.",
      {"idea": prop("string", "What the movie is about, in a sentence or a paragraph."),
       "kind": prop("string", "What it is. Default movie.", enum=list(KINDS)),
       "shape": prop("string", "wide (16:9), tall (9:16, for phones) or square. Default wide.", enum=list(SHAPES)),
@@ -1743,7 +1921,7 @@ tool("make", "Make pictures, videos or everything", t_make,
      'new ones for those listed in characters; "narration" = the lines read aloud; "sounds" = the sounds of each shot; '
      '"music" = music written for the movie; "finished_movie" = join the videos into the finished movie again; '
      '"remake" = draw every shot with a character again from the character pictures (without confirm=true it only '
-     "says what would be made). Refused while ComfyUI is busy with other work or memory is under pressure; while the "
+     "says what would be made). Refused while other work uses ComfyUI or the graphics chip, or memory is under pressure; while the "
      "queue is paused the work just waits. Follow it with studio_status.",
      {"movie": MOVIE, "what": prop("string", "What to make.", enum=list(MAKE_WHATS)),
       "shots": {"type": "array", "items": {"type": ["integer", "string"]},
@@ -1758,7 +1936,7 @@ tool("manage_queue", "Manage the queue", t_manage_queue,
      "or running job (a finished one is taken off the list); \"retry\" runs a failed or cancelled job again; "
      '"move_to_front" makes a waiting job the next one; "cancel_movie" cancels every waiting and running job of a '
      'movie; "retry_movie" retries every failed and cancelled job of a movie. Retrying starts work, so it is refused '
-     "while ComfyUI is busy with other work or memory is under pressure.",
+     "while other work uses ComfyUI or the graphics chip, or memory is under pressure.",
      {"action": prop("string", "What to do.", enum=["cancel", "retry", "move_to_front", "cancel_movie", "retry_movie"]),
       "job": prop("string", "The job's id (like j1a2b3c4d), for cancel, retry and move_to_front."),
       "movie": prop("string", "The movie (id or name), for cancel_movie and retry_movie."),
@@ -1805,7 +1983,7 @@ tool("soundtrack", "Song and soundtrack", t_soundtrack,
      'plays under the whole movie. "use_song": the user\'s own song (for a music video) or voiceover (for a '
      "commercial): the app listens to it, cuts it into shots on the words and has the script writer fill them in. "
      "That replaces the movie's shots, so for a movie that has some it needs confirm=true; it needs the song tools set "
-     "up in the app, and it is refused while ComfyUI is busy with other work or memory is under pressure. "
+     "up in the app, and it is refused while other work uses ComfyUI or the graphics chip, or memory is under pressure. "
      '"list_studio_pieces" '
      'lists the pieces in the Music studio; "use_studio_piece" records one as the movie\'s music. "remove" takes the '
      'soundtrack away (needs confirm). To have music written for the movie, use make with what="music".',
@@ -1952,7 +2130,7 @@ def tiny_png(w=40, h=24):
 
 def self_test():
     """Try the protocol and the tools' own checks without the app. Prints what passed; 0 when everything did."""
-    global APP_URL, TEST_MEMORY
+    global APP_URL, TEST_MEMORY, TEST_PROGRAMS, DATA
     with socket.socket() as s:   # a port where nothing answers, so no app is ever touched
         s.bind(("127.0.0.1", 0))
         APP_URL = f"http://127.0.0.1:{s.getsockname()[1]}"
@@ -1994,6 +2172,8 @@ def self_test():
     mem = memory()
     check("the memory can be read", mem["pressure"] in ("normal", "warning", "critical"), mem["text"])
     real, TEST_MEMORY = TEST_MEMORY, "normal"
+    real_programs, real_data, TEST_PROGRAMS = TEST_PROGRAMS, DATA, ""   # no other programs, and no ComfyUI log yet
+    DATA = Path(tempfile.mkdtemp(prefix="penguin-mcp-self-test-"))
     calm = {"comfy": "up", "jobs": [], "comfy_queue": {"running": 0, "waiting": 0, "others": 0, "others_ended": None}}
     check("heavy work may start when all is calm", heavy_check(calm, True) is None)
     check("work that only waits in the queue needs no check",
@@ -2012,7 +2192,51 @@ def self_test():
           "pressure" in (heavy_check(calm, True, user_says=True) or ""))
     check("the app's own job in progress explains the memory, so more may wait behind it",
           heavy_check({**calm, "jobs": [{"status": "running"}]}, True) is None)
+    TEST_MEMORY = "normal"
+    logf = DATA / "comfyui.log"
+    logf.write_text("Starting server\nTo see the GUI go to: http://127.0.0.1:8188\ngot prompt\n"
+                    "Fatal Python error: Segmentation fault\n\nStack (most recent call first):\n", encoding="utf-8")
+    crash = comfy_crash()
+    check("a crash at the end of ComfyUI's log is seen",
+          crash and crash["what"] == "Fatal Python error: Segmentation fault", crash and crash["what"])
+    check("just after ComfyUI crashed, heavy work waits unless the user says nothing else runs",
+          "crash" in (heavy_check(calm, True) or "") and heavy_check(calm, True, user_says=True) is None)
+    long_ago = time.time() - CRASH_QUIET - 60
+    os.utime(logf, (long_ago, long_ago))
+    check("half an hour after the crash heavy work may start again", heavy_check(calm, True) is None)
+    with open(logf, "a", encoding="utf-8") as fh:
+        fh.write("Starting server\nTo see the GUI go to: http://127.0.0.1:8188\n")
+    check("a ComfyUI started again after its crash counts as no crash", comfy_crash() is None)
+    lines = ["1 /sbin/launchd", f"{os.getpid()} python mcp_server.py --self-test",
+             "62194 /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P render_views.py",
+             "62200 /Applications/Blender 4.2.app/Contents/MacOS/Blender",
+             "62300 /bin/zsh storyboard/data/demos/my-film/night.sh",
+             "62400 /bin/zsh ./film.sh", "62450 python3 storyboard/data/demos/worlds/tests/kit/serve.py 8000",
+             "62500 tail -f storyboard/data/demos/my-film/film.log",
+             "63881 .venv/bin/python main.py --port 8188", "63990 /opt/x/ComfyUI/.venv/bin/python main.py --port 8198"]
+    folders = {62400: str(DATA / "demos" / "weekly"), 63881: "/opt/y/ComfyUI"}
+    progs = other_programs("up", lines, folders)
+    by = {p["pid"] if isinstance(p["pid"], int) else "comfy": p for p in progs}
+    check("Blender rendering, kit scripts and a second ComfyUI are seen; an open Blender only as maybe at work",
+          by.get(62194, {}).get("hard") is True and by.get(62200, {}).get("hard") is False
+          and by.get(62300, {}).get("hard") is True and by.get(62400, {}).get("hard") is True
+          and by.get("comfy", {}).get("hard") is True and not {1, 62450, 62500} & set(by),
+          "; ".join(p["what"] for p in progs))
+    check("one ComfyUI is the app's own; a ComfyUI while the app's is down is not",
+          not other_programs("starting", lines[8:9], folders) and other_programs("down", lines[8:9], folders))
+    TEST_PROGRAMS = "\n".join(lines)
+    check("refused while another program is at work, whatever the user says",
+          "Blender rendering" in (heavy_check(calm, True, user_says=True) or ""))
+    TEST_PROGRAMS = lines[3]   # only Blender, open with a window
+    check("an open Blender holds heavy work until the user says nothing else runs",
+          "may be rendering" in (heavy_check(calm, True) or "") and heavy_check(calm, True, user_says=True) is None)
+    TEST_PROGRAMS = None
+    listed = other_programs("up")
+    check("the programs at work on this computer can be listed", isinstance(listed, list),
+          f"{len(listed)} at work beside the app" + (f", the first: {listed[0]['what']}" if listed else ""))
     TEST_MEMORY = real
+    shutil.rmtree(DATA, ignore_errors=True)
+    TEST_PROGRAMS, DATA = real_programs, real_data
     pic, mime = small_jpeg(tiny_png(), 32)
     check("a picture is made small", pic is not None and mime in ("image/jpeg", "image/png"),
           f"{mime}, {len(pic or b'')} bytes")

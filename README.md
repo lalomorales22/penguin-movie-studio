@@ -252,10 +252,11 @@ a time, exactly as when you press the buttons.
 - It talks only to the app, on this computer, and to the AI app through its standard input and output. It opens
   no port of its own, and there is nothing to install: it is Python's standard library, run with the engine's
   Python like the app.
-- It starts no heavy work while ComfyUI is busy with work that is not the app's own (a film kit filming, or
-  ComfyUI's own page), nor in the half hour after such work last ended unless you say nothing else is running,
-  nor while memory is under pressure. It says why. Work that only waits in the queue (paused, or Night mode
-  before the night) is always allowed.
+- It starts no heavy work while something else is at work: ComfyUI busy with work that is not the app's own (a
+  film kit filming, or ComfyUI's own page), Blender rendering, a kit script from `storyboard/data/demos`, or a
+  second ComfyUI; nor while memory is under pressure. It also waits half an hour after outside work in ComfyUI
+  last ended and after ComfyUI crashed, and while Blender is open, unless you say nothing else is running. It
+  says why. Work that only waits in the queue (paused, or Night mode before the night) is always allowed.
 - Nothing is deleted without `confirm`, and a deleted movie goes to `storyboard/data/trash`. A voice is made only
   from your own voice, or from someone who said yes.
 
@@ -306,7 +307,7 @@ Other apps take the same command and arguments. If the app runs on another port,
 
 | Tool | What it does |
 | --- | --- |
-| `studio_status` | What the studio is doing: the queue, the job being made, what waits, what failed, whether heavy work may start now, what is installed. |
+| `studio_status` | What the studio is doing: the queue, the job being made, what waits, what failed, whether heavy work may start now (and what else is at work if not), what is installed. |
 | `set_queue_mode` | Now, Night mode (with its hours) or paused. |
 | `list_movies`, `get_movie` | Every movie; one movie in full: its settings, characters, shots, jobs and finished file. |
 | `make_movie_from_idea` | A new movie written by the script writer from an idea, or a music video cut to your own song. |

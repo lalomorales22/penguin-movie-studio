@@ -7,8 +7,8 @@ It starts, all on this computer and on free ports:
     fixed script. Nothing loads a model or uses the graphics chip;
   - a copy of the app (app.py) with a throwaway data folder and a throwaway engine folder that holds empty model files;
   - the MCP server, spoken to over its standard input and output the way Claude Desktop does.
-Then it calls every tool, also the ones that refuse heavy work while something else uses ComfyUI or memory is under
-pressure. The app you use, the real ComfyUI and the real Ollama are never touched, and nothing is downloaded.
+Then it calls every tool, also the ones that refuse heavy work while something else uses ComfyUI, just after ComfyUI
+crashed, while Blender renders or a kit script runs (stand-ins it starts), or while memory is under pressure. The app you use, the real ComfyUI and the real Ollama are never touched, and nothing is downloaded.
 
 Run it from the app's folder with the engine's Python (the app needs Pillow):
     ComfyUI/.venv/bin/python storyboard/mcp_check.py              (Mac)
@@ -498,7 +498,7 @@ def main():
 
         server_env = {k: v for k, v in os.environ.items() if not k.startswith("STORYBOARD_")}
         server_env.update(STORYBOARD_URL=app_url, STORYBOARD_DATA=str(data), PYTHONUTF8="1",
-                          STORYBOARD_MCP_TEST_MEMORY="normal")
+                          STORYBOARD_MCP_TEST_MEMORY="normal", STORYBOARD_MCP_TEST_PROGRAMS="")
         mcp = Mcp(server_env, tmp / "mcp-server.log")
         mcps.append(mcp)
         run(mcp, comfy, ollama, app_state, wait_state, server_env, files, data, tmp, mcps)
@@ -913,6 +913,62 @@ def run(mcp, comfy, ollama, app_state, wait_state, server_env, files, data, tmp,
         ok(tool("manage_queue", action="cancel_movie", movie=S["a"]))
         return why
     check("while memory is under pressure, the queue is not started (whatever the user says)", memory_pressure)
+
+    def after_a_crash():
+        logf = data / "comfyui.log"   # the app keeps ComfyUI's log here; this one ends the way a crash ends it
+        logf.write_text("Starting server\nTo see the GUI go to: http://127.0.0.1:8188\ngot prompt\n"
+                        "Fatal Python error: Segmentation fault\n\nStack (most recent call first):\n", encoding="utf-8")
+        try:
+            queue_one()   # only waiting: allowed
+            why = refused(tool("set_queue_mode", mode="now"), "crash", "Segmentation fault")
+            refused(tool("make_movie_from_idea", idea="a test"), "crash")
+            d = ok(tool("studio_status"))
+            assert d["heavy_work_may_start"] is False and "Segmentation fault" in (d["comfyui"]["last_crash"] or ""), d["comfyui"]
+            assert ok(tool("set_queue_mode", mode="now", user_says_nothing_else_is_running=True))["mode"] == "now"
+            wait_idle(S["a"])
+            ok(tool("set_queue_mode", mode="paused"))
+            long_ago = time.time() - 1860
+            os.utime(logf, (long_ago, long_ago))
+            queue_one()
+            assert ok(tool("set_queue_mode", mode="now"))["mode"] == "now"   # half an hour after the crash: allowed
+            wait_idle(S["a"])
+            return why
+        finally:
+            ok(tool("set_queue_mode", mode="paused"))
+            logf.unlink(missing_ok=True)
+    check("after ComfyUI crashed, heavy work waits half an hour unless the user says nothing else runs", after_a_crash)
+
+    def other_programs_at_work():
+        if os.name == "nt":
+            return "not tried on Windows: its list of programs shows no command lines"
+        kit = data / "demos" / "test-kit"   # a kit script run by a short name from its own folder, as kits are
+        kit.mkdir(parents=True, exist_ok=True)
+        (kit / "next.sh").write_text("while :; do sleep 1; done\n", encoding="utf-8")
+        (tmp / "Blender").symlink_to(sys.executable)   # shows as "Blender -b ..." in the list of programs
+        blender = subprocess.Popen([str(tmp / "Blender"), "-b", "-c", "import time; time.sleep(120)"])
+        script = subprocess.Popen(["/bin/sh", "./next.sh"], cwd=str(kit))
+        try:
+            env = {k: v for k, v in server_env.items() if k != "STORYBOARD_MCP_TEST_PROGRAMS"}   # the real list
+            other = Mcp(env, tmp / "mcp-server-3.log")
+            mcps.append(other)
+            other.request("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
+                                         "clientInfo": {"name": "mcp_check", "version": "1"}})
+            queue_one()   # only waiting: allowed
+            why = refused(other.tool("set_queue_mode", mode="now", user_says_nothing_else_is_running=True),
+                          f"Blender rendering without a window (pid {blender.pid})",
+                          f"demos/test-kit/next.sh (pid {script.pid})")
+            d = ok(other.tool("studio_status"))
+            mine = [w for w in d["other_programs"] if f"pid {blender.pid})" in w or f"pid {script.pid})" in w]
+            assert d["heavy_work_may_start"] is False and len(mine) == 2, d["other_programs"]
+            return why
+        finally:
+            for p in (blender, script):
+                p.kill()
+                p.wait()
+            ok(tool("manage_queue", action="cancel_movie", movie=S["a"])) if S.get("a") and app_state()["jobs"] else None
+            shutil.rmtree(data / "demos", ignore_errors=True)
+    check("while Blender renders or a kit script runs (stand-ins), the queue is not started and both are named "
+          "(whatever the user says)", other_programs_at_work)
 
     # ------------------------------------------------------------ a whole movie on the stand-in engine
     section("A movie from an idea, made on the stand-in engine")
