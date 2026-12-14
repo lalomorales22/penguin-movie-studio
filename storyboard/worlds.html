@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Worlds · Penguin's Storyboard</title>
+<style>
+  /* the same look as the Movies page (index.html) */
+  :root {
+    --yellow: #ffd21e; --orange: #ff9d00; --ink: #1f2937; --dim: #6b7280; --line: #e5e7eb;
+    --sky: #fff4c2; --paper: #fffdf3; --navy: #232f4f; --good: #0e9f6e; --bad: #e02424;
+    --hand: "Chalkboard SE", "Marker Felt", "Comic Sans MS", ui-rounded, sans-serif;
+    --round: ui-rounded, "SF Pro Rounded", -apple-system, system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; color: var(--ink); font: 15px/1.5 var(--round); min-height: 100vh;
+    background: radial-gradient(1200px 520px at 50% -80px, #ffe98a 0%, var(--sky) 45%, #fffaf0 100%) no-repeat, #fffaf0; }
+  a { color: #b45309; }
+  .dim { color: var(--dim); }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 4px 16px 80px; }
+  /* The bar at the top is the same on every page (Movies, Characters, Music, Models, Worlds, Take over), across the
+     whole window rather than in the page's centred column, so the title and the five links never move. */
+  .appbar { display: flex; align-items: center; gap: 10px 18px; flex-wrap: wrap; padding: 14px 18px 12px; min-height: 63px; }
+  .appbar .appnav { margin: 1px 0; }   /* the row is as tall as the queue buttons on Movies: the links sit at the same height */
+  .appbar h1, .apptitle { font: 700 22px/1 var(--round); margin: 0; display: flex; align-items: center; gap: 9px; white-space: nowrap; color: var(--ink); text-decoration: none; }
+  .appbar h1 a { color: inherit; text-decoration: none; display: flex; align-items: center; gap: 9px; }
+  .appbar h1 i, .apptitle i { width: 26px; height: 26px; border-radius: 50%; background: var(--yellow); border: 2px solid var(--orange); display: inline-block; flex: none; }
+  .appnav { display: inline-flex; background: #fff; border: 2px solid var(--ink); border-radius: 12px; overflow: hidden; box-shadow: 3px 3px 0 rgba(31,41,55,.12); }
+  .appnav a { padding: 7px 15px; font: 600 14px var(--round); color: var(--ink); text-decoration: none; }
+  .appnav a + a { border-left: 1px solid var(--line); }
+  .appnav a.on { background: var(--yellow); }
+  button { font: 600 14px var(--round); border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 9px; padding: 8px 13px; cursor: pointer; }
+  button:hover { border-color: #c4c9d2; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--yellow); border-color: var(--orange); box-shadow: 0 3px 0 var(--orange); transition: transform .08s, box-shadow .08s; }
+  button.primary:active:not(:disabled) { transform: translateY(3px); box-shadow: none; }
+  button.small { padding: 4px 10px; font-size: 13px; font-weight: 500; }
+  button.danger:hover { color: var(--bad); border-color: #f8b4b4; }
+  .back { display: inline-block; margin: 14px 0 6px; font-size: 14px; }
+  h2 { font: 700 24px var(--hand); margin: 14px 0 0; }
+  .back + h2 { margin-top: 0; }
+  p.sub { margin: 2px 0 12px; color: var(--dim); max-width: 820px; }
+  .banner { border-radius: 12px; padding: 10px 14px; margin: 0 0 12px; font: 15px var(--hand); }
+  .banner.todo { background: #fff3c4; border: 1px solid #f5d98a; color: #7a5200; }
+  .banner.err { background: #fde8e8; border: 1px solid #f8b4b4; color: #9b1c1c; }
+  .banner.from { background: #e0e7ff; border: 1px solid #c7d2fe; color: #312e81; }
+  .banner q { font-style: italic; }
+
+  /* the stage: the world is drawn in it, and the movie's paused picture lies over it until the world is ready */
+  .theater { background: #111827; border-radius: 16px; padding: 12px; color: #fff; box-shadow: 5px 5px 0 rgba(31,41,55,.15); }
+  .screen { position: relative; width: 100%; aspect-ratio: 832 / 480; max-height: 72vh; margin: 0 auto; background: #000; border-radius: 9px; overflow: hidden;
+    outline: none; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .screen.tall { aspect-ratio: 480 / 832; width: auto; height: 72vh; }
+  .screen.square { aspect-ratio: 1; width: auto; height: 72vh; }
+  .screen:active { cursor: grabbing; }
+  .screen:focus-visible { box-shadow: 0 0 0 3px var(--yellow); }
+  .screen canvas, .screen .frozen { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .screen .frozen { object-fit: cover; background: #000; opacity: 0; pointer-events: none; transition: opacity 1.9s ease-in-out; }
+  .screen .frozen.on { opacity: 1; transition: none; }
+  .screen .where { position: absolute; left: 10px; top: 10px; background: rgba(17,24,39,.72); padding: 3px 10px; border-radius: 999px;
+    font: 600 13px var(--round); pointer-events: none; max-width: calc(100% - 150px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .screen .rate { position: absolute; right: 10px; top: 10px; background: rgba(17,24,39,.55); color: #cbd5e1; padding: 3px 10px; border-radius: 999px;
+    font: 500 12px var(--round); pointer-events: none; font-variant-numeric: tabular-nums; }
+  .screen .hint { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(17,24,39,.78); padding: 7px 16px; border-radius: 999px;
+    font: 600 14px var(--round); pointer-events: none; white-space: nowrap; transition: opacity .6s; max-width: calc(100% - 20px); overflow: hidden; text-overflow: ellipsis; }
+  .screen .hint.off { opacity: 0; }
+  .screen .hint kbd, .keys kbd { font: 700 12px var(--round); background: #fff; color: var(--ink); border-radius: 5px; padding: 1px 6px; box-shadow: 0 2px 0 #9ca3af; margin: 0 1px; }
+  .screen .wait { position: absolute; inset: 0; display: grid; place-items: center; font: 600 15px var(--round); color: #e5e7eb; pointer-events: none; }
+  .screen .wait span { background: rgba(17,24,39,.72); padding: 7px 16px; border-radius: 999px; }
+  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  .bar .grow { flex: 1 1 160px; font-size: 13.5px; color: #cbd5e1; font-variant-numeric: tabular-nums; text-align: right; }
+  .bar .label { font-size: 13.5px; color: #cbd5e1; }
+  .bar button:not(.primary) { background: #1f2937; color: #fff; border-color: #374151; }
+  .bar button:not(.primary):hover { border-color: #6b7280; }
+  .bar button.who.on { background: var(--yellow); color: var(--ink); border-color: var(--orange); }
+  .bar button.who.away { color: #9ca3af; }
+  .bar button.who.away.on { color: var(--ink); }
+  .bar button.who b { font-weight: 700; opacity: .6; margin-right: 5px; }
+
+  .panel { background: var(--paper); border: 2px solid var(--ink); border-radius: 18px; padding: 14px 18px 16px; margin-top: 14px; box-shadow: 5px 5px 0 rgba(31,41,55,.12); }
+  .panel h3 { font: 700 20px var(--hand); margin: 0 0 6px; }
+  .keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 6px 22px; }
+  .keys div { font-size: 14.5px; }
+  .keys .panel-note { grid-column: 1 / -1; color: var(--dim); font-size: 13.5px; margin-top: 4px; }
+  h3.sec { font: 700 19px var(--hand); margin: 26px 0 2px; }
+  .play { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: #fff; border: 1px solid var(--line); border-radius: 13px; padding: 9px 12px; margin-top: 8px; }
+  .play .what { flex: 1 1 260px; font: 16px/1.35 var(--hand); }
+  .play .meta { font-size: 12.5px; color: var(--dim); font-family: var(--round); }
+  .play a.get { font-size: 13px; }
+  .empty { color: var(--dim); font-size: 14px; padding: 8px 2px; }
+  #toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 12px;
+    font-size: 14.5px; display: none; z-index: 10; max-width: 90vw; box-shadow: 0 10px 30px -10px rgba(0,0,0,.5); }
+  #toast a { color: var(--yellow); }
+</style>
+<!-- three.js is the copy in the app's vendor/ folder: nothing is fetched from the internet -->
+<script type="importmap">{ "imports": { "three": "/worlds/vendor/three.module.min.js" } }</script>
+</head>
+<body>
+<header class="appbar">
+  <h1><a href="/"><i></i>Penguin's Storyboard</a></h1>
+  <nav class="appnav" aria-label="Sections"><a href="/">Movies</a><a href="/characters">Characters</a><a href="/music/">Music</a><a href="/models">Models</a><a href="/worlds" class="on">Worlds</a></nav>
+</header>
+<div class="wrap">
+  <a class="back" id="back" href="/" hidden>← Back to the movie</a>
+  <h2 id="title">Worlds</h2>
+  <p class="sub" id="intro">A place from one of your movies, to play in. Click the picture, then steer with the keyboard. Nothing is filmed while you play and no AI model runs, so it moves at once. To come in from a movie, pause the finished movie on its project page and press <b>Play it live</b>.</p>
+  <div id="banners"></div>
+  <div class="theater">
+    <div class="screen" id="stage" tabindex="0" aria-label="The world. Click it, then steer with W, A, S and D.">
+      <canvas id="view"></canvas>
+      <video class="frozen" id="frozen" muted playsinline preload="auto" aria-hidden="true"></video>
+      <img class="frozen" id="still" alt="" aria-hidden="true">
+      <div class="where" id="where"></div>
+      <div class="rate" id="rate"></div>
+      <div class="wait" id="wait"><span>Building the world…</span></div>
+      <div class="hint off" id="hint"></div>
+    </div>
+    <div class="bar">
+      <span class="label">Play as</span>
+      <span id="who" style="display:contents"></span>
+      <span class="grow" id="clock"></span>
+      <button id="again" title="Everyone goes back to where they started (R)">Start again</button>
+      <button class="primary" id="save" title="Keeps the last minute of play as a file: where the camera was and how everyone moved">Save this play</button>
+    </div>
+  </div>
+  <div class="panel">
+    <h3>The keys</h3>
+    <div class="keys">
+      <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move, the way the camera looks</div>
+      <div><kbd>Space</kbd> bounce or jump (hold it to keep going)</div>
+      <div><kbd>Shift</kbd> dash, or slide on the belly</div>
+      <div><b>Drag the mouse</b> or <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> turn the camera</div>
+      <div><kbd>1</kbd> to <kbd>9</kbd> or <kbd>Tab</kbd> play someone else</div>
+      <div><kbd>R</kbd> start again</div>
+      <div class="panel-note" id="tips">A Wellington slides and bounces. The huddle follows its leader and piles up when it stops. Randall waddles, and flaps while Space is held in the air. A beefcake hops; jump onto another one's head to make a tower, and hold Shift to slide on its belly.</div>
+    </div>
+  </div>
+  <div id="movies" class="dim" style="font-size:14px; margin-top:12px" hidden></div>
+  <h3 class="sec">Saved plays</h3>
+  <div class="dim" style="font-size:14px" id="playsnote">A saved play is the last minute as numbers: where the camera was and how everyone moved, 60 times a second. A later version will film a movie clip from it.</div>
+  <div id="plays"></div>
+</div>
+<div id="toast"></div>
+
+<script type="module">
+import { start } from '/worlds/play.js';
+
+const $ = s => document.querySelector(s);
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e[k] = v; else if (k === 'style' && typeof v === 'object') Object.assign(e.style, v); else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(Infinity)) { if (kid == null || kid === false) continue; e.append(kid.nodeType ? kid : document.createTextNode(String(kid))); }
+  return e;
+}
+function toast(msg, link) {
+  const t = $('#toast'); t.replaceChildren(msg); if (link) t.append(' ', h('a', { href: link[1], target: '_blank' }, link[0]));
+  t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 9000);
+}
+async function api(path, body) {
+  let r;
+  try {
+    r = await fetch(path, body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Storyboard': '1' }, body: JSON.stringify(body) });
+  } catch (e) { throw new Error('The Storyboard app is not answering. Start it again with “Start Storyboard”.'); }
+  const j = await r.json().catch(() => ({ error: 'That did not work.' }));
+  if (!r.ok || j.error) throw new Error(j.error || 'That did not work.');
+  return j;
+}
+const banner = (kind, ...kids) => $('#banners').append(h('div', { class: 'banner ' + kind }, ...kids));
+const clockTime = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const size = n => n > 900000 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+const list = names => names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+
+const ask = new URLSearchParams(location.search);
+let ST = null, game = null;
+
+function showPlays(plays, kept, bytes) {
+  if (ST) { ST.plays = plays; if (kept !== undefined) { ST.plays_kept = kept; ST.plays_bytes = bytes; } }
+  const day = t => { const d = new Date(t * 1000); return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) + ', ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
+  $('#plays').replaceChildren(...(plays.length ? plays.map(p => h('div', { class: 'play' },
+    h('div', { class: 'what' }, `${p.seconds ? Math.round(p.seconds) + ' seconds' : 'A play'}${p.who ? ' as ' + p.who : ''}`,
+      h('div', { class: 'meta' }, [day(p.saved), p.movie && 'from ' + p.movie, size(p.bytes)].filter(Boolean).join(' · '))),
+    h('a', { class: 'get', href: p.url, download: p.name }, 'Get the file'),
+    h('button', { class: 'small danger', onclick: async () => { try { showPlays((await api(`/api/worlds/play/${p.name}/remove`, {})).plays); } catch (e) { toast(e.message); } } }, 'Remove')))
+    : [h('div', { class: 'empty' }, 'Nothing saved yet. Play a little, then press “Save this play”.')]));
+  if (ST && ST.kept_in) $('#playsnote').textContent = 'A saved play is the last minute as numbers: where the camera was and how everyone moved, 60 times a second. '
+    + 'A later version will film a movie clip from it. They are kept in ' + ST.kept_in + '.';
+}
+
+function showWho() {
+  $('#who').replaceChildren(...game.players.map((p, i) => h('button', {
+    class: 'who' + (p.id === game.active ? ' on' : '') + (p.inShot ? '' : ' away'),
+    title: p.inShot ? `Play as ${p.name} (key ${i + 1})` : `${p.name} is not in this shot of the movie: waiting just behind the camera (key ${i + 1})`,
+    onclick: () => { game.playAs(p.id); $('#stage').focus(); } }, h('b', {}, i + 1), p.name)));
+  const me = game.players.find(p => p.id === game.active);
+  $('#where').textContent = `${game.world.data.name} · you are ${me.name.replace(/^(A|The) /, m => m.toLowerCase())}`;
+}
+
+const KEYS_HINT = () => [h('kbd', {}, 'W'), h('kbd', {}, 'A'), h('kbd', {}, 'S'), h('kbd', {}, 'D'), ' move · ', h('kbd', {}, 'Space'), ' jump · ', h('kbd', {}, 'Shift'), ' slide · drag to look'];
+function showHint(playing) {
+  const el = $('#hint');
+  clearTimeout(showHint.t);
+  el.classList.remove('off');
+  if (playing) { el.replaceChildren(...KEYS_HINT()); showHint.t = setTimeout(() => el.classList.add('off'), 7000); }
+  else el.replaceChildren('Click here, then steer with the keyboard');
+}
+
+function fromMovie(m) {
+  // the page was opened from a paused movie: say what was on the screen, and who came along
+  $('#back').hidden = false; $('#back').href = '/#p=' + m.movie.id; $('#back').textContent = '← Back to ' + m.movie.name;
+  $('#title').textContent = 'Play it live';
+  $('#intro').textContent = 'The moment you paused, as a place to play in. Click the picture, then steer with the keyboard. Nothing is filmed while you play, so it moves at once.';
+  const here = m.cast.filter(c => c.built).map(c => c.name), missing = m.cast.filter(c => !c.built).map(c => c.name);
+  const where = m.shot ? `shot ${m.shot.number} of ${m.shot.of}, at ${clockTime(m.at)}` : `at ${clockTime(m.at)}`;
+  banner('from', 'From ', h('b', {}, m.movie.name), ', ', where, '.', m.shot && m.shot.caption ? [' ', h('q', {}, m.shot.caption)] : null,
+    here.length ? ` In this shot: ${list(here)}.` : ' Nobody you can play is in this shot, so the usual four are here.');
+  if (!m.shot) banner('todo', 'The time in this movie could not be matched to its shots, so everyone in the movie was brought in.');
+  else if (!m.fits) banner('todo', 'This shot is set somewhere else in the movie. For now every moment opens on the plain, so its characters were brought here.');
+  if (missing.length) banner('todo', `${list(missing)} ${missing.length > 1 ? 'are' : 'is'} not built for Worlds yet. Only the Wellingtons, Randall and the beefcakes are.`);
+}
+
+// The movie's own picture at the second it was paused, laid over the stage until the world behind it is ready.
+function frozenFrame(m) {
+  const video = $('#frozen'), still = $('#still');
+  return new Promise(done => {
+    const fallback = () => {       // the movie will not show its frame here: use the shot's picture instead
+      if (m.shot && m.shot.picture) { still.onload = () => { still.classList.add('on'); done(still); }; still.onerror = () => done(null); still.src = m.shot.picture; }
+      else done(null);
+    };
+    const timer = setTimeout(fallback, 6000);
+    video.onerror = () => { clearTimeout(timer); fallback(); };
+    video.onloadedmetadata = () => { video.currentTime = Math.min(m.at, Math.max(0, video.duration - 0.05)); };
+    video.onseeked = () => { clearTimeout(timer); video.classList.add('on'); done(video); };
+    video.src = m.movie.url;
+  });
+}
+
+async function main() {
+  const movie = ask.get('movie');
+  ST = await api('/worlds/state' + (movie ? `?movie=${encodeURIComponent(movie)}&at=${encodeURIComponent(ask.get('at') || 0)}` : ''));
+  showPlays(ST.plays);
+  const m = ST.moment;
+  if (ST.moment_error) banner('err', ST.moment_error);
+  let frozen = null;
+  if (m) {
+    fromMovie(m);
+    if (m.movie.shape === 'tall' || m.movie.shape === 'square') $('#stage').classList.add(m.movie.shape);
+    frozen = frozenFrame(m);
+  }
+  if (!m && ST.movies.length) {      // not come in from a movie: say which movies there are to come in from
+    $('#movies').hidden = false;
+    $('#movies').append('To come in from a movie, open one of these, pause it where you like and press Play it live: ',
+      ...ST.movies.slice(0, 12).flatMap((x, i) => [i ? ', ' : '', h('a', { href: '/#p=' + x.id }, x.name)]), ST.movies.length > 12 ? ' and more.' : '.');
+  }
+  const id = (m && m.world) || (ST.worlds[0] && ST.worlds[0].id);
+  if (!id) throw new Error('This copy of the app has no world to play in.');
+  const data = await api(`/worlds/${id}.json`);
+  data.id = id;
+  const shown = frozen && await frozen;
+  game = await start({ canvas: $('#view'), stage: $('#stage'), data, moment: m, onEvent: e => {
+    if (!game) return;
+    if (e.type === 'player' || e.type === 'restart') showWho();
+    if (e.type === 'playing') showHint(e.playing);
+  } });
+  window.worlds = game;          // so the page can be tried from outside (the check, a later stage that films)
+  $('#wait').remove();
+  showWho();
+  if (shown) {
+    // dissolve from the paused picture into the live place, while the camera leaves the film's view for its own
+    game.fromFilm(2.8);
+    await new Promise(r => setTimeout(r, 900));
+    shown.classList.remove('on');
+    game.go();
+  }
+  $('#stage').focus({ preventScroll: true });
+  showHint(game.playing);
+  setInterval(() => {
+    const s = game.stats(), kept = game.seconds();
+    $('#rate').textContent = `${Math.round(s.fps)} pictures a second` + (s.quality ? ' · drawing less to keep up' : '');
+    $('#clock').textContent = kept >= 59.9 ? 'Keeping the last minute of play' : `Keeping this play: ${Math.floor(kept)} seconds so far`;
+  }, 500);
+}
+
+$('#again').onclick = () => { if (game) { game.restart(); $('#stage').focus(); } };
+$('#save').onclick = async () => {
+  if (!game) return;
+  const play = game.play();
+  if (!play || play.steps < 30) return toast('Play a little first: there is nothing to save yet.');
+  $('#save').disabled = true;
+  try {
+    const r = await api('/api/worlds/play', play);
+    showPlays(r.plays);
+    toast(`Saved: ${Math.round(play.seconds)} seconds, ${size(r.bytes)}.`, ['Get the file', r.url]);
+  } catch (e) { toast(e.message); }
+  $('#save').disabled = false;
+  $('#stage').focus();
+};
+
+main().catch(e => {
+  console.error(e);
+  const el = $('#wait');
+  if (el) el.remove();
+  banner('err', /webgl|context/i.test(String(e && e.message)) ? 'This browser cannot draw 3D pictures here, so the world cannot be shown. Try the app in Chrome, Edge or Safari.' : (e && e.message) || 'The world could not be built.');
+});
+</script>
+</body>
+</html>

@@ -11,7 +11,7 @@ one file with sound. You can read and change everything along the way, or press 
 It runs entirely on your machine and opens in your browser. Nothing is uploaded, with three exceptions that
 are listed under [What goes online](#what-goes-online).
 
-## The four sections
+## The five sections
 
 **Movies.** The storyboard. Describe an idea, pick a length, and the script writer fills in the look, the
 characters and every shot: what the picture shows, how the video moves, and a line of narration. Each character
@@ -139,6 +139,25 @@ prompt reader as the usual Wan model. All of it is Apache 2.0.
 
 ![The Models page: kits and what is installed](docs/models.jpg)
 
+**Worlds.** A moment of a movie, played live. Under a finished movie, **Play it live** stops the movie where it
+is and opens that moment as a place you can move around in. You steer the movie's own characters with W A S D,
+Shift slides or dashes, Space jumps, and the mouse or the arrow keys turn the camera. The number keys, Tab, or
+the buttons under the picture change who you are; the others wait nearby. Nothing is filmed while you play and
+no AI model runs, so it answers at once: the browser draws it, with the three.js that is already in the app, and
+nothing is downloaded. The Worlds link at the top opens the same place without a movie.
+
+What you play in is a small 3D copy built in code, not the movie's own pictures. This first version has one
+built world, the black-sky plain of The Great Pour (paint-ribbon grass, a marbled planet low on the horizon,
+dripping globes), and three built characters: a Wellington (one alone, or the huddle of six that follows its
+leader on springs and piles up when it stops), Randall, who waddles and flaps, and a beefcake, which hops,
+slides on its belly, and stands on another one's head when it lands there, so they stack into towers. A movie's
+character is played by the built one it is named or described like. The page says so when the paused shot is set
+somewhere else (it opens on the plain all the same) and when someone in the shot has not been built yet.
+
+The page keeps the last minute of play as numbers, 60 times a second: where the camera was and how everyone
+moved. **Save this play** stores that as one file in `storyboard/data/worlds/plays`. Filming a movie clip from a
+saved play, and worlds made by an AI model from a movie's own pictures, are later stages and not built yet.
+
 ## What you need
 
 - An Apple Silicon Mac. This was built and tested on one Mac mini (M4, 24 GB of memory). It has not been run
@@ -210,7 +229,8 @@ what such a machine is missing, which is ffmpeg, uv, Ollama, LilyPond, the engin
 Claude Code (git and the Visual C++ runtime are already on those machines). Then `windows/check.py` starts the
 app on throw-away data and tries what needs no graphics card: the pages, LilyPond, turning a score into an audio
 file in a hidden browser, joining clips with ffmpeg, a picture of your own as a character picture, keeping the PC
-awake, starting the engine (on the processor), the MCP server for AI apps, downloading a model file from
+awake, starting the engine (on the processor), the MCP server for AI apps, the Worlds page (its files, which
+shot a paused movie is in, a saved play), downloading a model file from
 Hugging Face through the Models page, and stopping a download. Last, `Start Storyboard.bat` starts the app.
 
 What is not checked: drawing pictures, filming clips, finishing Fast video, songs, the sounds of the shots,
@@ -375,6 +395,8 @@ run code, so do not expose it to a network.
 | `storyboard/scenes.py` | Carrying a scene on from one shot into the next: drops the doubled frame at the join and keeps the light steady. |
 | `storyboard/models.py`, `storyboard/models.html` | The Models section: kits, the downloader, and which file each job uses. |
 | `storyboard/gallery.py`, `storyboard/characters.html` | The Characters section: every character with a picture, from every movie, and copying one into another movie. Stars are kept in `storyboard/data/gallery.json`. |
+| `storyboard/worlds.py`, `storyboard/worlds.html` | The Worlds section: the page, which shot a paused second of a movie is and who is in it, and the saved plays (kept in `storyboard/data/worlds/plays`). |
+| `storyboard/worlds/` | What the Worlds page plays with: `play.js` (the keys, the camera, the 60 steps a second, the record of a play), `world.js` (builds a place from its data), `cast.js` (the built characters and how each one moves), `plain.json` (the plain, as data: ground, sky, floating globes, where everyone starts) and `paint/` (small crops of the author's own paintings, the paint on the characters). |
 | `storyboard/mcp_server.py`, `storyboard/mcp_check.py` | The MCP server for AI apps (see [Use it from an AI app](#use-it-from-an-ai-app-mcp)), and its check of every tool on a throwaway copy of the app. |
 | `storyboard/comfy_nodes/` | Two small ComfyUI nodes the app installs: one for GGUF prompt readers, one that turns generated audio into sound. |
 | `setup.command`, `Start Storyboard.command` | The installer and the launcher. |
@@ -490,7 +512,7 @@ its own terms:
 - The sounds of each shot (an extra kit): Stable Audio 3 by Stability AI, under the
   [Stability AI Community License](https://stability.ai/community-license): free for personal use, and
   commercial use needs a (free) registration with Stability AI. Powered by Stability AI.
-- The penguin on the Models page is drawn with [three.js](https://threejs.org) (MIT licence), bundled in
-  `storyboard/vendor/`.
+- The penguin on the Models page and everything in the Worlds section are drawn with
+  [three.js](https://threejs.org) (MIT licence), bundled in `storyboard/vendor/`.
 
 This project is not affiliated with Hugging Face, Anthropic, Ollama or the makers of the models.

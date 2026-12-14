@@ -7,12 +7,14 @@ on a Mac. Run it with the engine's own Python from the app's folder:
     ComfyUI\\.venv\\Scripts\\python.exe windows\\check.py --engine      (Windows)
     ComfyUI/.venv/bin/python windows/check.py                          (Mac)
 
-What it tries: the app starts and answers; the three pages and their script files are served as what they are;
+What it tries: the app starts and answers; the pages and their script files are served as what they are;
 LilyPond engraves a score and writes down its dynamics; a hidden browser turns that score into an audio file;
 ffmpeg joins two test clips into a movie through the app's own queue; a caption and a title are drawn onto
 that movie and a .srt file is written beside it; a scene is carried on from a clip's last frame (the new shot,
 the frame it starts from, and the finishing of a continued clip: first frame dropped, light kept steady); Take
-over (the play page, a move made from a paused frame by the stand-in, its path saved as one movie); a
+over (the play page, a move made from a paused frame by the stand-in, its path saved as one movie); Worlds (the
+page, its files and its link in every top bar, which shot a paused second of a movie is and who is in it, also
+for a film put together outside the app, and a play kept, read back and removed); a
 picture of your own becomes a character picture; a line of your own (a sound file) is heard in the movie; a voice
 is made from a recording, and not without a yes; without the voice maker the page says so plainly; the MCP server
 for AI apps passes its self-test and answers its read-only tools about the test movie; the Models page reads this
@@ -176,6 +178,31 @@ def prepare(data):
     return pid
 
 
+def prepare_film(data):
+    """A film put together outside the app, the way a film kit does it: three shots of one second that list no
+    clips, and a three-second movie in the project's exports. Worlds has to find the paused shot in it all the same,
+    and its characters are named and described as the built ones are."""
+    pid, home = "pc0ffee02", data / "projects" / "pc0ffee02"
+    (home / "media").mkdir(parents=True)
+    (home / "exports").mkdir()
+    ffmpeg("-f", "lavfi", "-i", "testsrc=size=832x480:rate=24", "-t", "3", "-pix_fmt", "yuv420p", "-c:v", "libx264",
+           str(home / "exports" / "film.mp4"))
+    cast = [{"id": "cc0ffee11", "name": "Randall", "look": "a matte peach egg-shaped penguin with wide yellow eyes"},
+            {"id": "cc0ffee12", "name": "Wellingtons", "look": "a huddle of six small blob creatures of thick paint"},
+            {"id": "cc0ffee13", "name": "Bramble", "look": "an old, big chubby creature of glossy poured acrylic paint"}]
+    words = (("On a vast plain of tall grass under a black sky, a wagon rolls in.", ["randall"], "A wagon."),
+             ("On the plain of tall grass, closer.", ["randall", "wellingtons"], "Hello!"),
+             ("Inside a small paint shop, shelves of jars.", ["bramble"], "The shop."))
+    shots = [{"id": f"sc0ffee1{n}", "text": text, "motion": "", "caption": line, "who": who, "seconds": 1,
+              "start_from": "picture", "image": None, "images": [], "video": None, "videos": []}
+             for n, (text, who, line) in enumerate(words, 1)]
+    project = {"id": pid, "name": "Check: a film from a kit", "kind": "movie", "shape": "wide", "style": "", "idea": "",
+               "cast": cast, "refs": False, "seed": 1, "created": time.time(), "shots": shots, "make_videos": False,
+               "music": {"on": False, "style": "film", "note": ""}, "movie": "film.mp4"}
+    (home / "project.json").write_text(json.dumps(project, indent=1, ensure_ascii=False), encoding="utf-8")
+    return pid
+
+
 def mcp_tools(env, web, pid):
     """The MCP server (storyboard/mcp_server.py): its own self-test, then its read-only tools on the finished test movie,
     asked over standard input and output as an AI app asks them. Nothing here makes anything."""
@@ -238,6 +265,7 @@ def main():
     web, app, out = Web(port), None, None
     try:
         pid = prepare(data)
+        film = prepare_film(data)
         out = open(data / "check-app-output.txt", "wb")
         app = subprocess.Popen([sys.executable, str(APP / "app.py")], cwd=str(ROOT), env=env, stdout=out, stderr=subprocess.STDOUT)
 
@@ -265,8 +293,9 @@ def main():
         def _():
             kinds = []
             for path, want in (("/", "text/html"), ("/models", "text/html"), ("/music/", "text/html"),
+                               ("/characters", "text/html"), ("/worlds", "text/html"),
                                ("/models/vendor/three.module.min.js", "javascript"), ("/music/audio.js", "javascript"),
-                               ("/music/app.js", "javascript")):
+                               ("/music/app.js", "javascript"), ("/worlds/play.js", "javascript")):
                 body, ctype = web.get(path, raw=True)
                 assert want in ctype, f"{path} came as {ctype!r}"
                 assert len(body) > 500, f"{path} is nearly empty"
@@ -456,6 +485,90 @@ def main():
             length = seconds(data / "projects" / pid / "exports" / saved["file"])
             assert 2.3 < length < 2.7, f"the saved path is {length:.2f} seconds long (0.5 of the movie and 2 of the move expected)"
             return f"a move of {t['length']:.2f} s from the {t['source']}'s frame, saved as {saved['file']} ({length:.2f} s)"
+
+        @check("Worlds: the page and its files, the shot a movie was paused in, and a play kept and removed")
+        def _():
+            # Playing is drawn by the browser, so there is nothing here for the app to draw or film. What the app does
+            # for the page is tried: the page, its files and its link in every top bar; which shot a paused second is
+            # and who is in it, for the movie the app joined and for a film put together outside it (its shots list no
+            # clips, so it is cut evenly); and a play kept in the data folder, listed, read back and removed.
+            body, kind = web.get("/worlds", raw=True)
+            assert "text/html" in kind and b"Play as" in body, "the Worlds page is not served"
+            for path in ("/", "/characters", "/models", f"/play/{pid}", "/music/", "/music/gallery", "/worlds"):
+                assert b'<a href="/worlds"' in web.get(path, raw=True)[0], f"no Worlds link in the top bar of {path}"
+            assert b"/worlds?movie=" in web.get("/", raw=True)[0], "no Play it live button on the Movies page"
+            for path, want in (("/worlds/play.js", "javascript"), ("/worlds/world.js", "javascript"),
+                               ("/worlds/cast.js", "javascript"), ("/worlds/plain.json", "json"),
+                               ("/worlds/vendor/three.module.min.js", "javascript")):
+                got, kind = web.get(path, raw=True)
+                assert want in kind and len(got) > 500, f"{path} came as {kind!r}, {len(got)} bytes"
+            assert json.loads(web.get("/worlds/plain.json", raw=True)[0])["kind"] == "world", "plain.json is not a world"
+            paint = sorted((APP / "worlds" / "paint").glob("*.jpg"))
+            assert paint, "the paint for the characters is missing"
+            for f in paint:
+                got, kind = web.get(f"/worlds/paint/{f.name}", raw=True)
+                assert "image/jpeg" in kind and got == f.read_bytes(), f"{f.name} came as {kind!r}"
+            for path in ("/worlds/nope.js", "/worlds/../app.py", "/worlds/paint/../../app.py", "/worlds/plays/index.json"):
+                try:   # only the page's own files are handed out
+                    web.get(path, raw=True)
+                except urllib.error.HTTPError as e:
+                    assert e.code == 404, f"{path} answered {e.code}"
+                else:
+                    raise AssertionError(f"{path} was served")
+            st = web.get("/worlds/state")
+            assert "plain" in [w["id"] for w in st["worlds"]], "the plain is not among the worlds: " + str(st["worlds"])
+            assert {pid, film} <= {m["id"] for m in st["movies"]}, "the finished movies are not listed: " + str(st["movies"])
+            assert st["moment"] is None and not st["plays"], str(st)[:300]
+
+            def paused(movie, at):
+                st = web.get(f"/worlds/state?movie={movie}&at={at}")
+                assert st["moment"], "no moment: " + st["moment_error"]
+                return st["moment"]
+            m = paused(film, 1.5)   # the film from a kit: three shots of a second, no clips listed
+            who = [(c["name"], c["built"]) for c in m["cast"]]
+            assert m["found"] == "even" and (m["shot"]["number"], m["shot"]["of"]) == (2, 3), str(m)[:300]
+            assert who == [("Randall", "randall"), ("Wellingtons", "huddle")], f"shot 2 has {who}"
+            assert m["world"] == "plain" and m["fits"] is True and m["shot"]["caption"] == "Hello!", str(m)[:300]
+            m = paused(film, 2.9)
+            who = [(c["name"], c["built"], c["size"]) for c in m["cast"]]
+            assert m["shot"]["number"] == 3 and m["fits"] is False, "the shot in the shop was taken for the plain"
+            assert who == [("Bramble", "beefcake", 1.3)], f"shot 3 has {who}"
+            assert paused(film, 99)["shot"]["number"] == 3, "a time past the end is not the last shot"
+            joined = paused(pid, 0.5)   # the movie the app joined from the shots' clips
+            assert joined["movie"]["url"].startswith(f"/movie/{pid}/") and joined["movie"]["seconds"] > 1, str(joined)[:300]
+            assert web.get("/worlds/state?movie=pnothere00&at=1")["moment_error"], "a movie that is not there gave no error"
+
+            play = {"world": "plain", "hz": 60, "steps": 3, "seconds": 0.05, "who": "Randall",
+                    "movie": {"id": film, "name": "Check: a film from a kit", "at": 1.5, "shot": 2},
+                    "camera": {"x": [0, 0.1, 0.2], "y": 1.5, "z": 6, "qx": 0, "qy": 0, "qz": 0, "qw": 1, "fov": 40},
+                    "bodies": [{"id": "randall", "kind": "randall", "name": "Randall", "size": 1,
+                                "cols": {"x": [0, 0.05, 0.1], "y": 0.4, "z": 0, "yaw": 3.1416}}],
+                    "events": [{"step": 1, "what": "play as", "who": "randall"}]}
+            kept = web.post("/api/worlds/play", play)
+            f = data / "worlds" / "plays" / kept["name"]
+            assert f.is_file(), "the play is not in the data folder: " + str(f)
+            back = json.loads(web.get(kept["url"], raw=True)[0])
+            assert back["kind"] == "penguin-worlds-play" and back["steps"] == 3, str(back)[:200]
+            assert back["camera"]["x"] == [0, 0.1, 0.2] and back["bodies"][0]["cols"]["x"] == [0, 0.05, 0.1], "the play came back changed"
+            listed = web.get("/worlds/state")["plays"]
+            assert [x["name"] for x in listed] == [kept["name"]], "the kept play is not listed: " + str(listed)
+            assert (listed[0]["who"], listed[0]["movie"]) == ("Randall", "Check: a film from a kit"), str(listed[0])
+            for wrong, why in ((dict(play, camera=dict(play["camera"], x=[0, 0.1])), "a column that is too short"),
+                               (dict(play, world="nowhere"), "a world that is not there"),
+                               (dict(play, hz=30), "another number of steps a second"),
+                               (dict(play, bodies=[]), "nobody in it")):
+                try:
+                    web.post("/api/worlds/play", wrong)
+                except RuntimeError:
+                    continue
+                raise AssertionError(f"a play with {why} was kept")
+            assert len(list(f.parent.glob("play-*.json"))) == 1, "a refused play was written all the same"
+            web.post(f"/api/worlds/play/{kept['name']}/remove")
+            assert not f.exists() and not web.get("/worlds/state")["plays"], "the play was not removed"
+            assert json.loads((f.parent / "index.json").read_text(encoding="utf-8")) == {}, "the removed play is still in the list file"
+            return (f"the page, {len(paint)} paint files and the link on 7 pages; the kit film's second 1.5 is shot 2 with "
+                    f"{' and '.join(c['name'] for c in paused(film, 1.5)['cast'])}; the joined movie's shot was found by "
+                    f"{joined['found'] or 'nothing (everyone is brought in)'}; a play kept as {kept['name']} and removed")
 
         if VOICE:
             @check("the narrator reads two lines aloud and they are laid over the movie")

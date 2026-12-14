@@ -19,8 +19,8 @@
   a { color: #b45309; }
   .dim { color: var(--dim); }
   .wrap { max-width: 1100px; margin: 0 auto; padding: 4px 16px 80px; }
-  /* The bar at the top is the same on every page (Movies, Characters, Music, Models, Take over), across the whole
-     window rather than in the page's centred column, so the title and the four links never move. */
+  /* The bar at the top is the same on every page (Movies, Characters, Music, Models, Worlds, Take over), across the
+     whole window rather than in the page's centred column, so the title and the five links never move. */
   .appbar { display: flex; align-items: center; gap: 10px 18px; flex-wrap: wrap; padding: 14px 18px 12px; min-height: 63px; }
   .appbar .appnav { margin: 1px 0; }   /* the row is as tall as the queue buttons on Movies: the links sit at the same height */
   .appbar h1, .apptitle { font: 700 22px/1 var(--round); margin: 0; display: flex; align-items: center; gap: 9px; white-space: nowrap; color: var(--ink); text-decoration: none; }
@@ -111,7 +111,7 @@
 <body>
 <header class="appbar">
   <h1><a href="/"><i></i>Penguin's Storyboard</a></h1>
-  <nav class="appnav" aria-label="Sections"><a href="/" class="on">Movies</a><a href="/characters">Characters</a><a href="/music/">Music</a><a href="/models">Models</a></nav>
+  <nav class="appnav" aria-label="Sections"><a href="/" class="on">Movies</a><a href="/characters">Characters</a><a href="/music/">Music</a><a href="/models">Models</a><a href="/worlds">Worlds</a></nav>
 </header>
 <div class="wrap">
   <a class="back" id="back" href="/">← Back to the project</a>

@@ -22,7 +22,7 @@ h2 { font: 700 17px/1 var(--hand); margin: 0; white-space: nowrap; }
 :focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
 
 /* The app's own bar: title, the three sections, and the movie this music belongs to */
-/* the same bar, padding, title and gaps as on the other pages, so the title and the four links never move */
+/* the same bar, padding, title and gaps as on the other pages, so the title and the five links never move */
 .appbar { display: flex; align-items: center; gap: 10px 18px; padding: 14px 18px 12px; min-height: 63px; flex-wrap: wrap; background: linear-gradient(#ffe98a, var(--sky)); border-bottom: 1px solid var(--edge); }
 .appbar .appnav { margin: 1px 0; }   /* the row is as tall as the queue buttons on Movies: the links sit at the same height */
 .apptitle { font: 700 22px/1 var(--round); color: var(--ink); text-decoration: none; display: flex; align-items: center; gap: 9px; white-space: nowrap; margin: 0; }

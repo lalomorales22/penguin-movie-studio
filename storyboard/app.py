@@ -58,6 +58,7 @@ import voices  # the narrator: a movie's lines spoken on this computer (voices.p
 import captions  # words on the finished movie: captions and titles (captions.py)
 import scenes  # carrying a scene on from one shot into the next (scenes.py)
 import play  # Take over: steer a finished movie like a game, one filmed move at a time (play.py, play.html)
+import worlds  # Worlds: a place from a movie, played live with the keyboard (worlds.py, worlds.html, worlds/)
 import songs  # a song or voiceover of your own, made into shots (songs.py, song_worker.py)
 import gallery  # the Characters section: every character from every movie, to use again (gallery.py)
 
@@ -3647,6 +3648,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(folder / m.group(3))
         if path.startswith("/play/") and play.handle_get(self, path, parse_qs(urlparse(self.path).query)):
             return
+        if path.startswith("/worlds") and worlds.handle_get(self, path, parse_qs(urlparse(self.path).query)):
+            return
         self.fail("Not found", 404)
 
     def voice_sample(self, voice, pitch=1.0):
@@ -3741,6 +3744,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(models.handle_post(self, path, json.loads(raw.decode() or "{}") if raw else {}))
             if path.startswith("/api/play/"):
                 return self.send_json(play.handle_post(self, path, json.loads(raw.decode() or "{}") if raw else {}))
+            if path.startswith("/api/worlds/"):
+                return self.send_json(worlds.handle_post(self, path, json.loads(raw.decode() or "{}") if raw else {}))
             if re.match(r"^/api/project/[A-Za-z0-9]+/soundtrack$", path):
                 return self.send_json(self.soundtrack(path.split("/")[3], raw))
             m = re.match(r"^/api/project/([A-Za-z0-9]+)/song$", path)
@@ -4343,6 +4348,7 @@ def main():
         calm_console()
     load_all()
     play.attach(sys.modules[__name__])
+    worlds.attach(sys.modules[__name__])
     models.hooks["bake"] = start_bake
     models.hooks["baking"] = lambda: RUNTIME["bake"]["state"] in ("waiting", "running")
     for target in (worker, keep_awake, comfy_watch, progress_listener, ollama_watch):
