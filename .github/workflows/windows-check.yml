@@ -2,8 +2,8 @@ name: Windows check
 
 # Runs the Windows installer (setup.bat) and then windows/check.py on one of GitHub's Windows machines.
 # Those machines have no graphics card, so this shows that the app installs, starts and does everything that
-# needs none: the pages, LilyPond, turning a score into an audio file, joining clips, starting the engine,
-# downloading a model file from Hugging Face and stopping a download.
+# needs none: the pages, LilyPond, turning a score into an audio file, joining clips, starting the engine, the MCP
+# server for AI apps (storyboard/mcp_server.py), downloading a model file from Hugging Face and stopping a download.
 # It cannot show that pictures and videos get made.
 # It runs after every change to main, and to windows-support, the branch the Windows version was first built on.
 on:

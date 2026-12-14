@@ -210,8 +210,8 @@ what such a machine is missing, which is ffmpeg, uv, Ollama, LilyPond, the engin
 Claude Code (git and the Visual C++ runtime are already on those machines). Then `windows/check.py` starts the
 app on throw-away data and tries what needs no graphics card: the pages, LilyPond, turning a score into an audio
 file in a hidden browser, joining clips with ffmpeg, a picture of your own as a character picture, keeping the PC
-awake, starting the engine (on the processor), downloading a model file from Hugging Face through the Models
-page, and stopping a download. Last, `Start Storyboard.bat` starts the app.
+awake, starting the engine (on the processor), the MCP server for AI apps, downloading a model file from
+Hugging Face through the Models page, and stopping a download. Last, `Start Storyboard.bat` starts the app.
 
 What is not checked: drawing pictures, filming clips, finishing Fast video, songs, the sounds of the shots,
 the narrator (Ollama cannot speak on Windows yet), the voice maker (Apple silicon Macs only, so far),
@@ -240,6 +240,91 @@ Measured on a Mac mini (M4, 24 GB), at 832x480 for video:
 A 30-second movie (six 5-second shots) is about an hour and a half of work for the Mac, which is what Night
 mode is for.
 
+## Use it from an AI app (MCP)
+
+`storyboard/mcp_server.py` lets an AI app that speaks MCP, the Model Context Protocol (Claude Desktop, Claude
+Code, Cursor and others), make movies with the studio: write a movie from an idea or shot by shot, change shots
+and characters, queue pictures and videos, look at the pictures that were made, and find the finished file. It
+is a thin layer over the app's own web API, so everything still goes through the app's queue, one heavy job at
+a time, exactly as when you press the buttons.
+
+- The app has to be running (Start Storyboard). The MCP server never starts or stops it.
+- It talks only to the app, on this computer, and to the AI app through its standard input and output. It opens
+  no port of its own, and there is nothing to install: it is Python's standard library, run with the engine's
+  Python like the app.
+- It starts no heavy work while ComfyUI is busy with work that is not the app's own (a film kit filming, or
+  ComfyUI's own page), nor in the half hour after such work last ended unless you say nothing else is running,
+  nor while memory is under pressure. It says why. Work that only waits in the queue (paused, or Night mode
+  before the night) is always allowed.
+- Nothing is deleted without `confirm`, and a deleted movie goes to `storyboard/data/trash`. A voice is made only
+  from your own voice, or from someone who said yes.
+
+**Claude Desktop.** Settings → Developer → Edit Config opens `claude_desktop_config.json`
+(`~/Library/Application Support/Claude/` on a Mac, `%APPDATA%\Claude\` on Windows). Add the server, with the
+path of your own folder, then quit and reopen Claude Desktop. On a Mac:
+
+```json
+{
+  "mcpServers": {
+    "penguin-movie-studio": {
+      "command": "/Users/you/penguin-movie-studio/ComfyUI/.venv/bin/python",
+      "args": ["/Users/you/penguin-movie-studio/storyboard/mcp_server.py"]
+    }
+  }
+}
+```
+
+On Windows:
+
+```json
+{
+  "mcpServers": {
+    "penguin-movie-studio": {
+      "command": "C:\\penguin-movie-studio\\ComfyUI\\.venv\\Scripts\\python.exe",
+      "args": ["C:\\penguin-movie-studio\\storyboard\\mcp_server.py"]
+    }
+  }
+}
+```
+
+**Claude Code.** On a Mac (with `--scope user` after `add`, it is there in every project, not only this one):
+
+```bash
+claude mcp add penguin-movie-studio -- /Users/you/penguin-movie-studio/ComfyUI/.venv/bin/python /Users/you/penguin-movie-studio/storyboard/mcp_server.py
+```
+
+On Windows, in Command Prompt:
+
+```bat
+claude mcp add penguin-movie-studio -- C:\penguin-movie-studio\ComfyUI\.venv\Scripts\python.exe C:\penguin-movie-studio\storyboard\mcp_server.py
+```
+
+Other apps take the same command and arguments. If the app runs on another port, give the server
+`STORYBOARD_URL` (in the JSON: `"env": {"STORYBOARD_URL": "http://127.0.0.1:8790"}`; for Claude Code:
+`-e STORYBOARD_URL=http://127.0.0.1:8790`). `STORYBOARD_DATA` does the same for a data folder that is not
+`storyboard/data`, so that it can say where the finished files are.
+
+| Tool | What it does |
+| --- | --- |
+| `studio_status` | What the studio is doing: the queue, the job being made, what waits, what failed, whether heavy work may start now, what is installed. |
+| `set_queue_mode` | Now, Night mode (with its hours) or paused. |
+| `list_movies`, `get_movie` | Every movie; one movie in full: its settings, characters, shots, jobs and finished file. |
+| `make_movie_from_idea` | A new movie written by the script writer from an idea, or a music video cut to your own song. |
+| `create_movie` | A new movie written by the AI app itself: its look, characters and shots. |
+| `change_movie`, `change_shot`, `change_character` | A movie's settings; one shot (or add, move, carry on or delete one); one character (or add one, or draw a new picture). |
+| `make` | Queue pictures, videos, character pictures, narration, sounds, music, the finished movie, or everything. |
+| `manage_queue` | Cancel or retry a job, or move it to the front; or all of a movie's jobs. |
+| `look_at_picture` | A shot's picture, the frame it starts from, the picture with its words, frames of its video, or a character's picture, as small JPEGs the AI can see. |
+| `characters_gallery` | Search the Characters gallery, and copy a character into a movie. |
+| `voices` | The narrator voices and your own; make one from a recording (only your own voice, or with the speaker's yes). |
+| `soundtrack` | A music file under the movie, your song made into a music video, or a piece from the Music studio. |
+| `finished_movie` | Where the finished file is; put it together again; a picture book. |
+| `delete_movie` | Move a movie to the trash, only with confirm. |
+
+Run with the engine's Python, `storyboard/mcp_server.py --self-test` tries the server without the app, and
+`storyboard/mcp_check.py` tries every tool on a throwaway copy of the app with stand-in engines: nothing is drawn
+or filmed for real, and the app you use is not touched.
+
 ## What goes online
 
 - **Model downloads.** The Models page downloads from Hugging Face, and the script writer's model from Ollama's
@@ -260,6 +345,10 @@ mode is for.
   Python packages from pypi.org (each at a fixed version, through uv), Demucs's htdemucs model from Meta's
   server, and Whisper large-v3-turbo from Hugging Face. About 2 GB, once. After that, listening works offline:
   your song never leaves the computer.
+
+- **AI apps.** The MCP server itself sends nothing anywhere: it talks only to the app on your computer. What it
+  hands to an AI app (a movie's words, and the pictures `look_at_picture` shows) goes wherever that AI app sends
+  its conversations: Claude Desktop and Claude Code, for example, send them to Anthropic.
 
 A song with singing and the sounds of each shot are made entirely on your computer: the words and the
 descriptions are written by the local writing model, and nothing about them is sent anywhere. The narrator
@@ -285,6 +374,7 @@ run code, so do not expose it to a network.
 | `storyboard/scenes.py` | Carrying a scene on from one shot into the next: drops the doubled frame at the join and keeps the light steady. |
 | `storyboard/models.py`, `storyboard/models.html` | The Models section: kits, the downloader, and which file each job uses. |
 | `storyboard/gallery.py`, `storyboard/characters.html` | The Characters section: every character with a picture, from every movie, and copying one into another movie. Stars are kept in `storyboard/data/gallery.json`. |
+| `storyboard/mcp_server.py`, `storyboard/mcp_check.py` | The MCP server for AI apps (see [Use it from an AI app](#use-it-from-an-ai-app-mcp)), and its check of every tool on a throwaway copy of the app. |
 | `storyboard/comfy_nodes/` | Two small ComfyUI nodes the app installs: one for GGUF prompt readers, one that turns generated audio into sound. |
 | `setup.command`, `Start Storyboard.command` | The installer and the launcher. |
 | `setup.bat`, `Start Storyboard.bat`, `windows/` | The same two for Windows (experimental), the scripts they run, and `windows/check.py`, which tries the app without a graphics card. |

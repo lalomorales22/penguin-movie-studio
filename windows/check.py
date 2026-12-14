@@ -14,8 +14,9 @@ that movie and a .srt file is written beside it; a scene is carried on from a cl
 the frame it starts from, and the finishing of a continued clip: first frame dropped, light kept steady); Take
 over (the play page, a move made from a paused frame by the stand-in, its path saved as one movie); a
 picture of your own becomes a character picture; a line of your own (a sound file) is heard in the movie; a voice
-is made from a recording, and not without a yes; without the voice maker the page says so plainly; the Models page
-reads this computer's drives; a second copy of the app steps aside; the keep-awake helper runs. With --engine the app also starts the picture and video engine
+is made from a recording, and not without a yes; without the voice maker the page says so plainly; the MCP server
+for AI apps passes its self-test and answers its read-only tools about the test movie; the Models page reads this
+computer's drives; a second copy of the app steps aside; the keep-awake helper runs. With --engine the app also starts the picture and video engine
 (on the processor, which is enough to see that it starts) and the engine is asked for the app's own add-on.
 
 More options are there for GitHub's machines, which are thrown away after each run:
@@ -31,6 +32,7 @@ More options are there for GitHub's machines, which are thrown away after each r
 What it cannot try: drawing a picture or filming a clip. That needs the models and a graphics card.
 Without --download nothing is left behind (--keep keeps the data folder, to look at what was made).
 """
+import base64
 import json
 import os
 import platform
@@ -172,6 +174,45 @@ def prepare(data):
     (media.parent / "project.json").write_text(json.dumps(project, indent=1, ensure_ascii=False), encoding="utf-8")
     ffmpeg("-f", "lavfi", "-i", "testsrc=size=640x480:rate=1", "-frames:v", "1", str(data / "own.jpg"))
     return pid
+
+
+def mcp_tools(env, web, pid):
+    """The MCP server (storyboard/mcp_server.py): its own self-test, then its read-only tools on the finished test movie,
+    asked over standard input and output as an AI app asks them. Nothing here makes anything."""
+    server = APP / "mcp_server.py"
+    r = subprocess.run([sys.executable, str(server), "--self-test"], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=180)
+    assert r.returncode == 0, "its self-test failed:\n" + (r.stdout + r.stderr)[-1500:]
+    passed = (r.stdout.strip().splitlines() or ["?"])[-1]
+    calls = [("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                             "clientInfo": {"name": "windows-check", "version": "1"}}),
+             ("tools/list", {}),
+             ("tools/call", {"name": "studio_status", "arguments": {}}),
+             ("tools/call", {"name": "list_movies", "arguments": {}}),
+             ("tools/call", {"name": "get_movie", "arguments": {"movie": pid}}),
+             ("tools/call", {"name": "look_at_picture", "arguments": {"movie": pid, "shot": 1, "size": "small"}}),
+             ("tools/call", {"name": "finished_movie", "arguments": {"movie": pid}}),
+             ("tools/call", {"name": "delete_movie", "arguments": {"movie": pid}})]   # no confirm: refused
+    lines = [json.dumps({"jsonrpc": "2.0", "id": n, "method": m, "params": p}) for n, (m, p) in enumerate(calls, 1)]
+    lines.insert(1, json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+    r = subprocess.run([sys.executable, str(server)], input="\n".join(lines) + "\n", capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=180, env=dict(env, STORYBOARD_URL=web.url))
+    got = {m.get("id"): m for m in map(json.loads, r.stdout.splitlines())}
+    assert len(got) == len(calls), f"{len(got)} answers to {len(calls)} requests; its log ends:\n{r.stderr[-800:]}"
+    assert got[1]["result"]["protocolVersion"] == "2025-06-18", got[1]
+    tools = got[2]["result"]["tools"]
+    res = {n: got[n]["result"] for n in range(3, len(calls) + 1)}
+    failed = [f"{calls[n - 1][1]['name']}: {res[n]['content'][0]['text'][:200]}" for n in range(3, 8) if res[n].get("isError")]
+    assert not failed, "; ".join(failed)
+    movie = json.loads(res[5]["content"][0]["text"])
+    assert movie["id"] == pid and movie["shots"][0]["picture_made"] is True, movie.get("summary")
+    pictures = [base64.b64decode(b["data"]) for b in res[6]["content"] if b["type"] == "image"]
+    assert pictures and pictures[0][:3] == b"\xff\xd8\xff", "look_at_picture gave no JPEG"
+    finished = json.loads(res[7]["content"][0]["text"])["finished_movie"]
+    assert finished and Path(finished["path"]).is_file(), "the finished movie was not found: " + str(finished)
+    assert res[8].get("isError") and "confirm" in res[8]["content"][0]["text"], "a movie was deleted without confirm"
+    assert any(p["id"] == pid for p in web.get("/api/state")["projects"]), "the movie is gone"
+    return f"{passed} {len(tools)} tools; a {len(pictures[0]) // 1000} kB picture; the finished movie found"
 
 
 def main():
@@ -353,6 +394,10 @@ def main():
             web.post(f"/api/project/{pid}/shot/{first}", {"caption": "", "title": ""})
             web.post(f"/api/project/{pid}", {"captions": {"on": False}})
             return f"{changed} points of the frame carry words, {len(text.splitlines())} lines in the .srt, preview {len(body) // 1000} kB"
+
+        @check("an AI app can use the studio through the MCP server (its self-test, then its read-only tools)")
+        def _():
+            return mcp_tools(env, web, pid)
 
         @check("a scene is carried on from a clip's last frame")
         def _():

@@ -196,6 +196,7 @@ S = {
 P = {}  # project id -> project
 PROGRESS = {}  # prompt_id -> (step, steps, first_step_time, last_time)
 RUNTIME = {"comfy": "unknown", "comfy_proc": None, "awake_proc": None, "note": "",
+           "comfy_queue": None,   # what ComfyUI is busy with, this app's work and other work (comfy_queue())
            "bake": {"state": "", "error": "", "started": 0},
            "ollama": "unknown", "ollama_proc": None, "text_models": []}
 # One heavy thing at a time on this Mac: a picture/video job or the script writer, never both.
@@ -674,6 +675,36 @@ def comfy_up(timeout=3):
         return True
     except Exception:
         return False
+
+
+def comfy_queue():
+    """How many prompts are running and waiting in ComfyUI, how many of them are not this app's own (a film kit or
+    ComfyUI's own page can talk to it directly), and how long ago the last such work ended: a film kit between two
+    clips has nothing in the queue. The MCP server (mcp_server.py) starts no work while others have some there.
+    None when the queue cannot be read."""
+    try:
+        q = comfy_get("/queue", timeout=4)
+        running, waiting = list(q.get("queue_running") or []), list(q.get("queue_pending") or [])
+    except Exception:
+        return None
+
+    def sender(item):  # (number, prompt id, prompt, extra data, outputs): the extra data names who sent it
+        try:
+            return str((item[3] or {}).get("client_id") or "")
+        except (IndexError, KeyError, TypeError, AttributeError):
+            return ""
+    ended = None
+    try:   # the latest work of others that ComfyUI has finished; an earlier run of this app is not "others"
+        for h in (comfy_get("/history?max_items=8", timeout=4) or {}).values():
+            if not sender(h.get("prompt")).startswith("storyboard-"):
+                for m in (h.get("status") or {}).get("messages") or []:
+                    if isinstance(m, (list, tuple)) and len(m) > 1 and isinstance(m[1], dict) and m[1].get("timestamp"):
+                        ended = max(ended or 0, m[1]["timestamp"] / 1000)
+    except Exception:
+        pass
+    return {"running": len(running), "waiting": len(waiting),
+            "others": sum(1 for x in running + waiting if sender(x) != CLIENT_ID),
+            "others_ended": round(max(0, time.time() - ended)) if ended else None}   # seconds ago
 
 
 COMFY_START_LOCK = threading.Lock()
@@ -3186,6 +3217,7 @@ def comfy_watch():
         proc = RUNTIME.get("comfy_proc")
         if RUNTIME["comfy"] != "starting":
             RUNTIME["comfy"] = "up" if comfy_up() else "down"
+        RUNTIME["comfy_queue"] = comfy_queue() if RUNTIME["comfy"] == "up" else None
         time.sleep(6 if proc is None else 4)
 
 
@@ -3250,6 +3282,7 @@ def state_view():
             "now": now, "system": models.SYSTEM, "settings": st, "jobs": jobs, "seconds_left": round(left),
             "finish_at": start_at + left if left else None, "night": night,
             "running": allowed_to_run(), "comfy": RUNTIME["comfy"],
+            "comfy_queue": RUNTIME["comfy_queue"],   # {running, waiting, others, others_ended}, None when not read
             "awake": proc is not None and proc.poll() is None,
             "projects": list(P.values()), "shapes": {k: v["label"] for k, v in SHAPES.items()},
             "kinds": KINDS, "seconds_choices": SECONDS_CHOICES,
