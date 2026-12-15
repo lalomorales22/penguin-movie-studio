@@ -43,6 +43,7 @@ export function move(b, dt, env, gravity = 1) {
   }
   if (!b.grounded) b.vy -= G * gravity * dt;
   b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+  if (env.limit) env.limit(b);       // a place with walls: where it may not be, it goes along them
   let floor = env.height(b.x, b.z);
   if (b.support) floor = Math.max(floor, b.support.top);
   if (b.y <= floor || (was && b.vy <= 0 && b.y - floor < 0.3)) {    // on the ground, and staying on it down a slope
@@ -685,7 +686,7 @@ class Huddle extends Character {
       const fig = new BlobFigure(`${id}.${i + 1}`, `${name} ${i + 1}`, { color: BLOB_COLOURS[c] || c, seed: seed * 10 + i, paint });
       return new Blob(fig, this.add(fig, new Body({ r: 0.21, h: 0.37, mass: 0.5, bounce: 0.35 })), seed * 10 + i);
     });
-    Object.assign(this, { eye: 0.4, arm: 3.6, look: 15, still: 9, slots: this.blobs.slice(1).map(() => ({ x: 0, y: 0, z: 0 })) });
+    Object.assign(this, { eye: 0.4, arm: 3.6, look: 15, tall: 0.7, still: 9, slots: this.blobs.slice(1).map(() => ({ x: 0, y: 0, z: 0 })) });
   }
   // where each follower should be, from where the leader is and which way it faces
   places(env, piled) {

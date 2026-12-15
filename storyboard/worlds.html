@@ -70,8 +70,9 @@
   .screen .wait { position: absolute; inset: 0; display: grid; place-items: center; font: 600 15px var(--round); color: #e5e7eb; pointer-events: none; }
   .screen .wait span { background: rgba(17,24,39,.72); padding: 7px 16px; border-radius: 999px; }
   .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
-  .bar .grow { flex: 1 1 160px; font-size: 13.5px; color: #cbd5e1; font-variant-numeric: tabular-nums; text-align: right; }
-  .bar .label { font-size: 13.5px; color: #cbd5e1; }
+  .bar .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .bar .does { margin-left: auto; }
+  .bar .label { font-size: 13.5px; color: #cbd5e1; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .bar button:not(.primary) { background: #1f2937; color: #fff; border-color: #374151; }
   .bar button:not(.primary):hover { border-color: #6b7280; }
   .bar button.who.on { background: var(--yellow); color: var(--ink); border-color: var(--orange); }
@@ -90,6 +91,48 @@
   .play .meta { font-size: 12.5px; color: var(--dim); font-family: var(--round); }
   .play a.get { font-size: 13px; }
   .empty { color: var(--dim); font-size: 14px; padding: 8px 2px; }
+  .bar #size:not([hidden]) { display: inline-flex; gap: 4px; align-items: center; }
+  .bar #size button { padding: 8px 0; width: 33px; }
+  .bar #size .label { margin: 0 2px 0 4px; }
+
+  /* making a shot's place into a world: its picture with the horizon to drag, and what lies round it in words */
+  .panel p { margin: 0 0 10px; }
+  .panel summary { font: 700 20px var(--hand); cursor: pointer; }
+  .panel details[open] summary { margin-bottom: 6px; }
+  .form { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-start; }
+  .form .left { flex: 1 1 400px; min-width: 0; }
+  .form .right { flex: 1 1 320px; min-width: 0; }
+  .hz { position: relative; border-radius: 9px; overflow: hidden; cursor: ns-resize; touch-action: none; user-select: none; -webkit-user-select: none; background: #111827; }
+  .hz img { display: block; width: 100%; pointer-events: none; }
+  .hz i { position: absolute; left: 0; right: 0; height: 0; border-top: 3px solid var(--yellow); box-shadow: 0 0 0 1px rgba(17,24,39,.75); pointer-events: none; }
+  .hz i span { position: absolute; left: 8px; top: -29px; background: var(--yellow); color: var(--ink); font: 700 12.5px var(--round); font-style: normal; padding: 2px 9px; border-radius: 999px; box-shadow: 0 0 0 1px rgba(17,24,39,.5); }
+  .hz i.low span { top: 5px; }
+  .hz:focus-visible { outline: 3px solid var(--orange); }
+  .small-note { font-size: 13.5px; color: var(--dim); margin: 6px 0 0; }
+  .lbl { display: block; font: 600 13.5px var(--round); margin: 0 0 3px; }
+  .right .lbl:not(:first-child) { margin-top: 11px; }
+  input[type=text], textarea { width: 100%; font: 15px/1.45 var(--round); color: var(--ink); background: #fff; border: 1px solid #d1d5db; border-radius: 9px; padding: 8px 10px; }
+  textarea { min-height: 112px; resize: vertical; }
+  input[type=text]:focus, textarea:focus { outline: 2px solid var(--yellow); border-color: var(--orange); }
+  ul.facts { margin: 12px 0 0; padding-left: 19px; font-size: 14px; }
+  .form .banner:not([hidden]) { margin: 12px 0 0; }
+  #mgo { margin-top: 14px; }
+  ul.facts li { margin: 3px 0; }
+  .progress { height: 10px; background: #fff; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; margin: 8px 0 5px; }
+  .progress i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--yellow), var(--orange)); transition: width 1.5s linear; }
+
+  .worlds { display: grid; grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); gap: 12px; margin-top: 8px; }
+  .world { background: #fff; border: 1px solid var(--line); border-radius: 13px; overflow: hidden; display: flex; flex-direction: column; }
+  .world.on { border-color: var(--orange); box-shadow: 0 0 0 2px var(--yellow); }
+  .world .pic { aspect-ratio: 16 / 9; background: #111827 center / cover; display: block; }
+  .world .pic { position: relative; }
+  .world .pic em { position: absolute; left: 9px; top: 9px; background: var(--yellow); color: var(--ink); font: 700 12.5px var(--round); padding: 2px 9px; border-radius: 999px; }
+  .world .pic.plain { background: radial-gradient(circle at 70% 47%, #ff8a1f 0 15%, #e0457b 22%, transparent 23%), linear-gradient(#07080d 58%, #7fae2c 59%, #c2449b 78%, #2a7f86); }
+  .world .in { padding: 9px 12px 11px; display: flex; flex-direction: column; gap: 3px; flex: 1; }
+  .world b { font: 700 17px/1.25 var(--hand); overflow-wrap: anywhere; }
+  .world .meta { font-size: 12.5px; color: var(--dim); }
+  .world .meta.bad { color: #9b1c1c; }
+  .world .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; padding-top: 7px; }
   #toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 12px;
     font-size: 14.5px; display: none; z-index: 10; max-width: 90vw; box-shadow: 0 10px 30px -10px rgba(0,0,0,.5); }
   #toast a { color: var(--yellow); }
@@ -118,13 +161,16 @@
       <div class="hint off" id="hint"></div>
     </div>
     <div class="bar">
-      <span class="label">Play as</span>
-      <span id="who" style="display:contents"></span>
-      <span class="grow" id="clock"></span>
-      <button id="again" title="Everyone goes back to where they started (R)">Start again</button>
-      <button class="primary" id="save" title="Keeps the last minute of play as a file: where the camera was and how everyone moved">Save this play</button>
+      <div class="row"><span class="label">Play as</span><span id="who" style="display:contents"></span></div>
+      <div class="row does">
+        <span class="label" id="clock" title="The last minute of play is kept as you go, and Save this play keeps it as a file"></span>
+        <span id="size" hidden><span class="label">Size</span><button id="smaller" aria-label="Everyone smaller" title="Everyone is smaller in this place. The world opens again.">−</button><button id="bigger" aria-label="Everyone bigger" title="Everyone is bigger in this place. The world opens again.">+</button></span>
+        <button id="again" title="Everyone goes back to where they started (R)">Start again</button>
+        <button class="primary" id="save" title="Keeps the last minute of play as a file: where the camera was and how everyone moved">Save this play</button>
+      </div>
     </div>
   </div>
+  <div class="panel" id="make" hidden></div>
   <div class="panel">
     <h3>The keys</h3>
     <div class="keys">
@@ -137,7 +183,9 @@
       <div class="panel-note" id="tips">A Wellington slides and bounces. The huddle follows its leader and piles up when it stops. Randall waddles, and flaps while Space is held in the air. A beefcake hops; jump onto another one's head to make a tower, and hold Shift to slide on its belly.</div>
     </div>
   </div>
-  <div id="movies" class="dim" style="font-size:14px; margin-top:12px" hidden></div>
+  <h3 class="sec">Worlds to play in</h3>
+  <div class="dim" style="font-size:14px">The plain is built by hand. The others are made from a picture of a movie: <span id="movies">pause a finished movie on its project page and press Play it live, and the page that opens can make that shot's place into a world.</span></div>
+  <div class="worlds" id="worlds"></div>
   <h3 class="sec">Saved plays</h3>
   <div class="dim" style="font-size:14px" id="playsnote">A saved play is the last minute as numbers: where the camera was and how everyone moved, 60 times a second. A later version will film a movie clip from it.</div>
   <div id="plays"></div>
@@ -175,8 +223,11 @@ const clockTime = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padSt
 const size = n => n > 900000 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 const list = names => names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
 
+const about = s => s < 90 ? 'about a minute' : s < 5400 ? `about ${Math.round(s / 60)} minutes` : `about ${(s / 3600).toFixed(1)} hours`;
+const thisComputer = () => ST.system === 'Darwin' ? 'this Mac' : ST.system === 'Windows' ? 'this PC' : 'this computer';
+
 const ask = new URLSearchParams(location.search);
-let ST = null, game = null;
+let ST = null, game = null, opened = null;       // what the app said, the world being played, and which one it is
 
 function showPlays(plays, kept, bytes) {
   if (ST) { ST.plays = plays; if (kept !== undefined) { ST.plays_kept = kept; ST.plays_bytes = bytes; } }
@@ -209,6 +260,179 @@ function showHint(playing) {
   else el.replaceChildren('Click here, then steer with the keyboard');
 }
 
+/* ---------- the worlds there are, and the ones on their way ---------- */
+
+const fresh = r => { ST.made = r.made; ST.making = r.making; drawWorlds(); drawMaking(); };
+const from = w => [w.movie && 'from ' + w.movie, w.number && 'shot ' + w.number].filter(Boolean).join(', ');
+const busy = w => w.status === 'waiting' || w.status === 'running';
+
+function statusWords(w) {
+  if (w.status === 'running') return `${w.phase || 'Getting ready'} · ${about(w.remaining || 60)} left`;
+  if (w.status === 'waiting') {
+    const st = ST.make;
+    if (st.mode === 'paused') return 'Waiting. The queue is paused: choose “Go now” at the top of the Movies page.';
+    if (!st.runs_now) return `Waiting. The queue is in Night mode, so this starts at ${st.night_start}. Choose “Go now” on the Movies page to make it sooner.`;
+    return w.ahead > 20 ? `Waiting behind other work: it starts in ${about(w.ahead)} and then takes ${about(w.estimate)}.` : 'Starting…';
+  }
+  return (w.status === 'failed' ? 'This did not work: ' + (w.error || 'the reason is in the app’s log.') : 'Stopped.') + (w.painted ? ' The painted picture is kept, so trying again is quick.' : '');
+}
+const moment = () => ST.moment ? `movie=${encodeURIComponent(ST.moment.movie.id)}&at=${encodeURIComponent(ST.moment.at)}` : '';
+const address = id => '/worlds?' + [moment(), id && 'world=' + id].filter(Boolean).join('&');      // the paused moment goes along, so its characters do too
+const bar = w => w.status === 'running' ? h('div', { class: 'progress' }, h('i', { style: { width: Math.round(100 * (w.progress || 0)) + '%' } })) : null;
+const post = (path, body) => async () => { try { fresh(await api(path, body || {})); poll(); } catch (e) { toast(e.message); } };
+const stopJob = w => async () => { try { await api(`/api/job/${w.job}/cancel`, {}); await look(); } catch (e) { toast(e.message); } };
+const wayActs = w => busy(w) ? [h('button', { class: 'small danger', onclick: stopJob(w) }, 'Stop')]
+  : [h('button', { class: 'small', onclick: post(`/api/worlds/set/${w.id}/again`) }, 'Try again'), h('button', { class: 'small danger', onclick: post(`/api/worlds/set/${w.id}/remove`) }, 'Remove')];
+
+function worldCard(w) {
+  const mine = w.made !== undefined, here = opened && opened.id === w.id;
+  const pic = h('a', { class: 'pic' + (mine ? '' : ' plain'), href: address(w.id), 'aria-label': 'Open ' + w.name, style: w.picture ? { backgroundImage: `url("${w.picture}")` } : {} }, here ? h('em', {}, 'You are here') : null);
+  const name = h('b', {}, w.name);
+  const rename = () => {
+    const box = h('input', { type: 'text', maxlength: 60, value: w.name, 'aria-label': 'Name' });
+    let done = false;
+    const keep = async () => {
+      if (done) return; done = true;
+      const v = box.value.trim();
+      if (v && v !== w.name) await post(`/api/worlds/set/${w.id}`, { name: v })(); else drawWorlds();
+      if (here && v) { opened.name = v; game.world.data.name = v; showWho(); }
+    };
+    box.onblur = keep;
+    box.onkeydown = e => { if (e.key === 'Enter') box.blur(); if (e.key === 'Escape') { done = true; drawWorlds(); } };
+    name.replaceWith(box); box.focus(); box.select();
+  };
+  const remove = async () => {
+    if (!confirm(`Remove the world “${w.name}”? It is moved to the Storyboard trash folder.`)) return;
+    await post(`/api/worlds/set/${w.id}/remove`)();
+    if (here && !ST.made.some(x => x.id === w.id)) location.href = address();
+  };
+  return h('div', { class: 'world' + (here ? ' on' : '') }, pic, h('div', { class: 'in' }, name,
+    h('div', { class: 'meta' }, mine ? [from(w), size(w.bytes)].filter(Boolean).join(' · ') : 'Built by hand, after The Great Pour'),
+    mine && w.laid_in === false ? h('div', { class: 'meta' }, 'The movie’s own picture could not be fitted in, so this shows the painted one.') : null,
+    h('div', { class: 'acts' }, here ? null : h('button', { class: 'small', onclick: () => { location.href = address(w.id); } }, 'Open'),
+      mine ? [h('button', { class: 'small', onclick: rename }, 'Rename'), h('button', { class: 'small danger', onclick: remove }, 'Remove')] : null)));
+}
+function drawWorlds() {
+  if ($('#worlds input:focus')) return;       // a name is being typed
+  $('#worlds').replaceChildren(...ST.making.map(w => h('div', { class: 'world' },
+    h('div', { class: 'pic', style: w.picture ? { backgroundImage: `url("${w.picture}")`, filter: 'grayscale(.75) brightness(.8)' } : {} }),
+    h('div', { class: 'in' }, h('b', {}, w.name), h('div', { class: 'meta' }, from(w)), bar(w),
+      h('div', { class: 'meta' + (w.status === 'failed' ? ' bad' : '') }, statusWords(w)), h('div', { class: 'acts' }, wayActs(w))))),
+    ...ST.made.map(worldCard), ...ST.worlds.map(worldCard));
+}
+
+// Ask the app how it is going: often while a world is being made, else now and then.
+async function look() {
+  const before = ST.making.map(w => w.id);
+  const r = await api('/worlds/state');
+  ST.make = r.make;
+  fresh(r);
+  for (const id of before) {
+    const w = ST.made.find(x => x.id === id);
+    if (w && !(ST.moment && ST.moment.shot && w.project === ST.moment.movie.id && w.shot === ST.moment.shot.id)) toast(`“${w.name}” is ready to play in.`, ['Open it', '/worlds?world=' + w.id]);
+  }
+  if (game) game.easy(ST.make.running);     // leave the graphics chip to the model while nobody steers here
+}
+function poll() {
+  clearTimeout(poll.t);
+  poll.t = setTimeout(async () => { try { if (document.visibilityState === 'visible') await look(); } catch (e) { /* the app is being started again, say */ } poll(); }, ST.making.some(busy) ? 2000 : 15000);
+}
+
+/* ---------- making the shot's place into a world ---------- */
+
+// A first guess at where the horizon is in a picture (0 its top, 1 its bottom): the height at which nearly all of
+// eight upright strips change colour the most. Right for an open place, anybody's guess for a face: so it is a line to drag.
+function guessHorizon(img) {
+  const W = 96, H = Math.max(24, Math.round(W * img.naturalHeight / img.naturalWidth)), N = 8, c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, W, H);
+  const d = x.getImageData(0, 0, W, H).data, r = Math.max(2, Math.round(H * 0.07));
+  const mean = (y0, y1, k) => { const m = [0, 0, 0]; let n = 0; for (let y = y0; y < y1; y++) for (let i = k * W / N; i < (k + 1) * W / N; i++, n++) for (let j = 0; j < 3; j++) m[j] += d[(y * W + i) * 4 + j]; return m.map(v => v / n); };
+  let best = [-1, 0.5];
+  for (let y = Math.round(H * 0.12); y <= Math.round(H * 0.88); y++) {
+    const unlike = Array.from({ length: N }, (_, k) => { const a = mean(Math.max(0, y - r), y, k), b = mean(y, Math.min(H, y + r), k); return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }).sort((a, b) => a - b);
+    const avg = a => a.reduce((p, q) => p + q, 0) / a.length;
+    const score = (avg(unlike.slice(1)) + avg(unlike.slice(0, 4))) * (1 - 2.2 * (y / H - 0.56) ** 2);
+    if (score > best[0]) best = [score, y / H];
+  }
+  return best[1];
+}
+
+function horizonPicture(url) {
+  const line = h('i', {}, h('span', {}, 'Horizon')), img = h('img', { src: url, alt: 'The picture of this shot' });
+  const box = h('div', { class: 'hz', tabindex: 0, role: 'slider', 'aria-label': 'Where the horizon is in the picture', 'aria-valuemin': 5, 'aria-valuemax': 95 }, img, line);
+  const set = y => {
+    box.at = Math.min(0.95, Math.max(0.05, y));
+    line.style.top = `calc(${(box.at * 100).toFixed(2)}% - 1.5px)`;
+    line.classList.toggle('low', box.at < 0.16);
+    box.setAttribute('aria-valuenow', Math.round(box.at * 100));
+  };
+  const at = e => { const r = box.getBoundingClientRect(); set((e.clientY - r.top) / r.height); };
+  set(0.5);
+  img.onload = () => { try { set(guessHorizon(img)); } catch (e) { /* the line stays in the middle */ } };
+  box.onpointerdown = e => { box.setPointerCapture(e.pointerId); at(e); };
+  box.onpointermove = e => { if (box.hasPointerCapture(e.pointerId)) at(e); };
+  box.onkeydown = e => { const by = { ArrowUp: -0.005, ArrowDown: 0.005, PageUp: -0.05, PageDown: 0.05 }[e.key]; if (by) { e.preventDefault(); set(box.at + by); } };
+  return box;
+}
+
+function makeForm(m) {
+  const pic = horizonPicture(m.shot.picture);
+  const name = h('input', { type: 'text', id: 'mname', maxlength: 60, value: m.shot.place || `Shot ${m.shot.number}` });
+  const words = h('textarea', { id: 'mwords', maxlength: 1200 }, m.shot.words);
+  const go = h('button', { class: 'primary', id: 'mgo', onclick: async () => {
+    go.disabled = true;
+    try { fresh(await api('/api/worlds/make', { project: m.movie.id, shot: m.shot.id, horizon: pic.at, name: name.value, words: words.value })); poll(); $('#make').scrollIntoView({ block: 'nearest' }); }
+    catch (e) { toast(e.message); go.disabled = false; }
+  } }, 'Make this world');
+  return h('div', { class: 'form' },
+    h('div', { class: 'left' }, pic, h('p', { class: 'small-note' }, 'Drag the line to the horizon: where the land or the sea meets the sky, also where something stands in front of it. The line starts on a guess.'),
+      h('ul', { class: 'facts' }, h('li', { id: 'mtime' }),
+        h('li', {}, 'It is made from this picture of the shot, not from the second you paused. Anyone in the picture stays in it, as part of the place.'),
+        h('li', {}, 'You walk, and the camera stays where the film’s camera stood. It turns all the way round.'),
+        h('li', {}, 'An open place with land and sky works best. A room has not been tried.'))),
+    h('div', { class: 'right' },
+      h('label', { class: 'lbl', for: 'mname' }, 'Name'), name,
+      h('label', { class: 'lbl', for: 'mwords' }, 'What lies round it, in words'), words,
+      h('p', { class: 'small-note' }, 'This starts with the shot’s own description. Say what should be to the left, to the right and behind, and leave out anyone who should not be painted there.'),
+      h('div', { class: 'banner todo', id: 'mwhy' }, h('span'), ' ', h('a', { href: '/models' }, 'Open Models')),
+      go));
+}
+function formFacts() {
+  const st = ST.make;
+  const wait = st.mode === 'paused' ? ' The queue is paused, so choose “Go now” at the top of the Movies page to let it start.'
+    : !st.runs_now ? ` The queue is in Night mode, so it starts at ${st.night_start}.` : st.jobs ? ` First the ${st.jobs > 1 ? st.jobs + ' jobs' : 'job'} in the queue now: ${about(st.ahead)}.` : '';
+  $('#mtime').textContent = st.standin ? 'Test mode: nothing is painted, and a blurred picture over flat ground stands in.'
+    : `It takes ${about(st.seconds)} on ${thisComputer()}, and nothing else is made in that time: pictures and videos in the queue wait behind it.${wait}`;
+  $('#mwhy').hidden = !st.why_not; $('#mwhy span').textContent = st.why_not;
+  $('#mgo').disabled = !!st.why_not;
+}
+
+// The panel under the stage: the form, or how far this shot's world is, or the way into it when it is ready.
+function drawMaking() {
+  const m = ST.moment, box = $('#make');
+  if (!m || !m.shot || !m.shot.picture) return;
+  const mine = w => w.project === m.movie.id && w.shot === m.shot.id;
+  const way = [...ST.making].reverse().find(mine), done = ST.made.find(mine), isNew = done && (!opened || opened.id !== done.id);
+  const state = way ? 'way' : isNew ? 'done' : 'form';
+  box.hidden = false;
+  if (state === 'form') {
+    if (box.dataset.state !== 'form') box.replaceChildren(done
+      ? h('details', {}, h('summary', {}, 'Make this place again, another way'), h('p', {}, 'The picture model paints it differently each time. The world you are in is kept, and the newest one opens from the movie.'), makeForm(m))
+      : h('div', {}, h('h3', {}, 'Make this place into a world'),
+        h('p', {}, 'The app can paint what lies all the way round this shot’s picture, work out how far away everything is, and open it here as a place to walk about in.'), makeForm(m)));
+  } else if (state === 'done') {
+    box.replaceChildren(h('h3', {}, `“${done.name}” is ready`), h('p', {}, 'The place of this shot is a world now. It opens on the movie’s own picture.'),
+      h('button', { class: 'primary', onclick: () => { location.href = address(done.id); } }, 'Step into it'));
+  } else {
+    box.replaceChildren(h('h3', {}, busy(way) ? `“${way.name}” is on its way` : `“${way.name}” is not finished`), bar(way) || '', h('p', {}, statusWords(way)),
+      busy(way) ? h('p', { class: 'small-note', style: 'margin-bottom:10px' }, 'You can play on here meanwhile, or leave this page: it goes on in the app’s queue.') : '', h('div', { style: 'display:flex; gap:8px' }, wayActs(way)));
+  }
+  box.dataset.state = state;
+  if (state === 'form') formFacts();
+}
+
 function fromMovie(m) {
   // the page was opened from a paused movie: say what was on the screen, and who came along
   $('#back').hidden = false; $('#back').href = '/#p=' + m.movie.id; $('#back').textContent = '← Back to ' + m.movie.name;
@@ -219,16 +443,16 @@ function fromMovie(m) {
   banner('from', 'From ', h('b', {}, m.movie.name), ', ', where, '.', m.shot && m.shot.caption ? [' ', h('q', {}, m.shot.caption)] : null,
     here.length ? ` In this shot: ${list(here)}.` : ' Nobody you can play is in this shot, so the usual four are here.');
   if (!m.shot) banner('todo', 'The time in this movie could not be matched to its shots, so everyone in the movie was brought in.');
-  else if (!m.fits) banner('todo', 'This shot is set somewhere else in the movie. For now every moment opens on the plain, so its characters were brought here.');
+  else if (!m.fits) banner('todo', 'This shot is set in another place, so its characters are on the plain for now. ', m.shot.picture ? [h('a', { href: '#make' }, 'Make its own place into a world'), ', further down.'] : null);
   if (missing.length) banner('todo', `${list(missing)} ${missing.length > 1 ? 'are' : 'is'} not built for Worlds yet. Only the Wellingtons, Randall and the beefcakes are.`);
 }
 
 // The movie's own picture at the second it was paused, laid over the stage until the world behind it is ready.
 function frozenFrame(m) {
-  const video = $('#frozen'), still = $('#still');
+  const video = $('#frozen');
   return new Promise(done => {
     const fallback = () => {       // the movie will not show its frame here: use the shot's picture instead
-      if (m.shot && m.shot.picture) { still.onload = () => { still.classList.add('on'); done(still); }; still.onerror = () => done(null); still.src = m.shot.picture; }
+      if (m.shot && m.shot.picture) stillFrame(m.shot.picture).then(done);
       else done(null);
     };
     const timer = setTimeout(fallback, 6000);
@@ -238,6 +462,13 @@ function frozenFrame(m) {
     video.src = m.movie.url;
   });
 }
+
+const stillFrame = url => new Promise(done => {
+  const still = $('#still');
+  still.onload = () => { still.classList.add('on'); done(still); };
+  still.onerror = () => done(null);
+  still.src = url;
+});
 
 async function main() {
   const movie = ask.get('movie');
@@ -252,21 +483,36 @@ async function main() {
     frozen = frozenFrame(m);
   }
   if (!m && ST.movies.length) {      // not come in from a movie: say which movies there are to come in from
-    $('#movies').hidden = false;
-    $('#movies').append('To come in from a movie, open one of these, pause it where you like and press Play it live: ',
+    $('#movies').replaceChildren('open one of these, pause its finished movie where you like and press Play it live. The page that opens can make that shot’s place into a world. ',
       ...ST.movies.slice(0, 12).flatMap((x, i) => [i ? ', ' : '', h('a', { href: '/#p=' + x.id }, x.name)]), ST.movies.length > 12 ? ' and more.' : '.');
   }
-  const id = (m && m.world) || (ST.worlds[0] && ST.worlds[0].id);
-  if (!id) throw new Error('This copy of the app has no world to play in.');
-  const data = await api(`/worlds/${id}.json`);
-  data.id = id;
-  const shown = frozen && await frozen;
+  const all = [...ST.worlds, ...ST.made], asked = ask.get('world');
+  const world = all.find(w => w.id === asked) || all.find(w => m && w.id === m.world) || all[0];
+  if (!world) throw new Error('This copy of the app has no world to play in.');
+  if (asked && world.id !== asked) banner('todo', 'That world is no longer there, so this is ', world.name, '.');
+  opened = world;
+  drawWorlds();
+  drawMaking();
+  poll();
+  const data = await api(world.data);
+  data.id = world.id;
+  if (data.ground && data.ground.kind === 'set') for (const k of ['around', 'nearness']) data.ground[k + '_url'] = world.data.replace(/[^/]*$/, '') + data.ground[k];
+  let shown = frozen && await frozen;
+  if (shown && shown.videoWidth) m.movie.aspect = shown.videoWidth / shown.videoHeight;
+  if (!m && world.picture) shown = await stillFrame(world.picture);       // a world made from a picture opens on that picture
   game = await start({ canvas: $('#view'), stage: $('#stage'), data, moment: m, onEvent: e => {
     if (!game) return;
     if (e.type === 'player' || e.type === 'restart') showWho();
     if (e.type === 'playing') showHint(e.playing);
   } });
   window.worlds = game;          // so the page can be tried from outside (the check, a later stage that films)
+  game.easy(ST.make.running);
+  if (data.ground && data.ground.kind === 'set') {      // how big everyone is in a painted place is a matter of taste
+    const eye = data.ground.eye || 1.1, to = by => async () => { try { await api(`/api/worlds/set/${world.id}`, { eye: eye * by }); location.reload(); } catch (e) { toast(e.message); } };
+    $('#size').hidden = false;
+    $('#smaller').onclick = to(1.25); $('#bigger').onclick = to(0.8);
+    $('#smaller').disabled = eye >= 6; $('#bigger').disabled = eye <= 0.5;
+  }
   $('#wait').remove();
   showWho();
   if (shown) {
@@ -280,8 +526,8 @@ async function main() {
   showHint(game.playing);
   setInterval(() => {
     const s = game.stats(), kept = game.seconds();
-    $('#rate').textContent = `${Math.round(s.fps)} pictures a second` + (s.quality ? ' · drawing less to keep up' : '');
-    $('#clock').textContent = kept >= 59.9 ? 'Keeping the last minute of play' : `Keeping this play: ${Math.floor(kept)} seconds so far`;
+    $('#rate').textContent = s.easy ? 'Resting while the app works: click to play' : `${Math.round(s.fps)} pictures a second` + (s.quality ? ' · drawing less to keep up' : '');
+    $('#clock').textContent = kept >= 59.9 ? 'Kept: the last minute' : `Kept: ${Math.floor(kept)} seconds`;
   }, 500);
 }
 

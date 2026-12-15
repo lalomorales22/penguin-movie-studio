@@ -5,12 +5,14 @@
 //   - Keys are read by where they sit on the keyboard (W A S D is the same place on every layout), and every held
 //     key is let go when the window or the stage loses the keyboard, so nobody runs on by themselves.
 //   - The camera hangs behind whoever is played, on an arm that swings round with the mouse or the arrow keys and
-//     never goes under the ground.
+//     never goes under the ground. In a set (set.js: a world made from a movie's own picture) it stands where the film's
+//     camera stood, as a cameraman would, and turns after whoever is played: from anywhere else a set is full of holes.
 //   - Every step, where the camera is and how every character stands is written to a tape that holds the last
 //     minute. "Save this play" hands that to the app as one file (worlds.py keeps it). Filming from such a file
 //     is a later stage; nothing here films.
 import * as THREE from 'three';
 import { build, yawOfBearing, rad } from './world.js';
+import { buildSet } from './set.js';
 import { makeCharacter, loadPaint, collide } from './cast.js';
 
 export const HZ = 60;
@@ -44,9 +46,10 @@ class Tape {
 }
 
 // Who is in the world, and where. Without a movie: the four you can play and a small herd. From a paused movie:
-// the characters of that shot stand in front of where the film's camera was, and the others wait behind it.
+// the characters of that shot stand in front of where the film's camera was, and the others wait behind it. In a set
+// everybody comes into the picture when the shot has nobody in it who can be played.
 function gather(data, paint, moment) {
-  const cast = [], players = [], start = data.start, places = start.places || {};
+  const cast = [], players = [], start = data.start || {}, places = start.places || {};
   const add = (kind, id, name, options, inShot) => {
     const c = makeCharacter(kind, id, name, paint, options);
     c.inShot = inShot;
@@ -55,7 +58,7 @@ function gather(data, paint, moment) {
   };
   const usual = [['wellington', 'wellington', 'A Wellington', {}], ['huddle', 'huddle', 'The huddle', {}],
                  ['randall', 'randall', 'Randall', {}], ['beefcake', 'beefcake', 'A beefcake', { coat: 0 }]];
-  const shot = ((moment && moment.cast) || []).filter(c => c.built);
+  const shot = ((moment && moment.cast) || []).filter(c => c.built), all = !moment || (data.ground.kind === 'set' && !shot.length);
   let coat = 0;
   for (const c of shot) {
     // a movie's character takes the place of the usual one of its kind (and keeps its own name and size)
@@ -64,7 +67,7 @@ function gather(data, paint, moment) {
   }
   for (const [kind, id, name, options] of usual) {
     if (players.some(p => p.kind === kind)) continue;
-    players.push({ id, name, kind, inShot: !moment, character: add(kind, id, name, kind === 'beefcake' ? { coat: coat++ } : options, !moment) });
+    players.push({ id, name, kind, inShot: all, character: add(kind, id, name, kind === 'beefcake' ? { coat: coat++ } : options, all) });
   }
   const herd = [];
   (start.herd || []).forEach((h, i) => {
@@ -81,21 +84,23 @@ function gather(data, paint, moment) {
 export async function start({ canvas, stage, data, moment = null, onEvent = () => {} }) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.toneMapping = THREE.NoToneMapping;       // the film's colours are neon: keep them as bright as they are
-  const world = build(data, renderer);
+  const world = data.ground.kind === 'set' ? await buildSet(data, renderer) : build(data, renderer);
+  const stand = world.stand || null, view = data.camera || {};
   const paint = await loadPaint();
   const { cast, players, herd, places, shot } = gather(data, paint, moment);
   for (const c of cast) for (const f of c.figures) world.scene.add(f.group);
   const bodies = cast.flatMap(c => c.bodies);
   const tall = moment && moment.movie && moment.movie.shape === 'tall';
-  const fov = (data.camera.fov || 40) * (tall ? 1.5 : 1);
-  const camera = new THREE.PerspectiveCamera(fov, 832 / 480, 0.08, 1500);
+  const camera = new THREE.PerspectiveCamera(40, 832 / 480, 0.08, 1500);
   const tape = new Tape(MINUTE);
 
-  let active = null, time = 0, steps = 0, playing = false, events = [];
-  const env = { height: world.height, time: 0, played: null,
-    // which way someone who is not being played turns: toward whoever is, when that one is near
+  let active = null, time = 0, steps = 0, playing = false, moved = false, events = [];
+  const env = { height: world.height, limit: world.limit, time: 0, played: null,
+    // which way someone who is not being played turns: toward whoever is, when that one is near (in a set they look at
+    // the camera until somebody is steered, as they would in the film)
     faceOf(b) {
       const p = env.played, yaw = b.owner.yaw || 0;
+      if (stand && !moved) return Math.atan2(-b.x, -b.z);
       if (!p || p === b || p.owner === b.owner) return yaw;
       const dx = p.x - b.x, dz = p.z - b.z, d = Math.hypot(dx, dz);
       return d > 0.8 && d < 8 ? Math.atan2(dx, dz) : yaw;
@@ -103,7 +108,7 @@ export async function start({ canvas, stage, data, moment = null, onEvent = () =
 
   // ---------------------------------------------------------------- where everyone starts
 
-  const film = data.film || {}, facing = data.start.facing || 0;
+  const film = data.film || {}, facing = stand ? stand.turn : data.start.facing || 0;
   const forward = new THREE.Vector3(Math.sin(rad(facing)), 0, -Math.cos(rad(facing))), right = new THREE.Vector3(-forward.z, 0, forward.x);
   const spot = (side, ahead) => [right.x * side + forward.x * ahead, right.z * side + forward.z * ahead];
   const filmCamera = () => {          // where the film's camera stands for this world's wide shots, and how it looks
@@ -114,7 +119,46 @@ export async function start({ canvas, stage, data, moment = null, onEvent = () =
     return { pos, quat: new THREE.Quaternion().setFromRotationMatrix(m) };
   };
 
+  // In a set: where a spot is in the film's own view, across and up from its middle (-1 to 1 is inside the picture)
+  function onFilm(x, y, z) {
+    const a = rad(stand.turn), p = rad(stand.tilt), ty = Math.tan(rad(camera.fov) / 2);
+    const out = x * Math.sin(a) - z * Math.cos(a), side = x * Math.cos(a) + z * Math.sin(a), up = y - stand.eye;
+    const ahead = out * Math.cos(p) + up * Math.sin(p);
+    return ahead > 0.01 ? [side / ahead / ty / camera.aspect, (up * Math.cos(p) - out * Math.sin(p)) / ahead / ty] : [9, 9];
+  }
+
+  // In a set: whoever is in the picture stands low in it, side by side, and the others stand behind the camera.
+  function arrangeInSet() {
+    const taken = [], inView = players.filter(p => p.inShot), others = players.filter(p => !p.inShot);
+    const put = (p, wish) => {
+      // (the huddle needs the most: its six spread out as they land)
+      const room = p.kind === 'huddle' ? 1.2 : p.character.main.r + 0.25, [x, z] = world.spot(wish, taken, room, p.character.main.h);
+      taken.push([x, z, room]);
+      p.character.place(x, z, Math.atan2(-x, -z), env);             // looking at the camera
+    };
+    // near the camera, about as far from it as a person talks to another, but with their feet in the picture: a film
+    // camera that looks up sees no ground nearby
+    const wide = Math.min(0.68, 0.23 * inView.length);
+    inView.forEach((p, i) => {
+      const across = inView.length < 2 ? -0.2 : (i / (inView.length - 1) * 2 - 1) * wide, far = stand.eye * (3.4 + (i % 2) * 0.9);
+      put(p, (x, y, z) => {
+        const [u, v] = onFilm(x, y, z), out = Math.max(0, Math.abs(u) - 0.85) + Math.max(0, -0.86 - v) + Math.max(0, v - 0.6);
+        return (out ? 30 + out * 60 : 0) + Math.abs(u - across) * 7 + Math.abs(Math.hypot(x, z) - far) / stand.eye * 1.2;
+      });
+    });
+    others.forEach((p, i) => {
+      const a = rad(stand.turn + 180 + (i - (others.length - 1) / 2) * 26), d = stand.eye * 3.4, wx = Math.sin(a) * d, wz = -Math.cos(a) * d;
+      put(p, (x, y, z) => Math.hypot(x - wx, z - wz));
+    });
+  }
+
   function arrange() {
+    if (stand) arrangeInSet();
+    else arrangeInWorld();
+    if (world.settle) for (const b of bodies) world.settle(b);
+  }
+
+  function arrangeInWorld() {
     const toCamera = yawOfBearing(facing + 180);
     if (moment) {
       const inShot = players.filter(p => p.inShot), others = players.filter(p => !p.inShot);
@@ -186,14 +230,64 @@ export async function start({ canvas, stage, data, moment = null, onEvent = () =
 
   // ---------------------------------------------------------------- the camera, on its arm
 
-  const rig = { yaw: 0, pitch: rad(data.camera.pitch === undefined ? 8 : data.camera.pitch), dist: 4, hands: 0, target: new THREE.Vector3(),
+  const rig = { yaw: 0, pitch: rad(view.pitch === undefined ? 8 : view.pitch), dist: 4, hands: 0, target: new THREE.Vector3(),
     pos: new THREE.Vector3(), quat: new THREE.Quaternion(), prevPos: new THREE.Vector3(), prevQuat: new THREE.Quaternion(),
     lookTo: null,        // the tilt it is on its way to, after a change of who is played (each one has a tilt that suits its size)
-    from: null };        // from: {pos, quat, t, seconds, held}: coming from where the film's camera stood
-  const looker = new THREE.Matrix4(), aim = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
-  const LIFT = Math.tan(rad(data.camera.lift === undefined ? 7 : data.camera.lift));
+    from: null,          // from: {pos, quat, t, seconds, held}: coming from where the film's camera stood
+    // (in a set) tilt is up; home: the tilt it likes best; mine: the player put it there; find: seconds left to look for who is played now
+    tilt: 0, home: 0, mine: false, turnV: 0, tiltV: 0, find: 0 };
+  const looker = new THREE.Matrix4(), aim = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), turned = new THREE.Euler(0, 0, 0, 'YXZ');
+  const LIFT = Math.tan(rad(view.lift === undefined ? 7 : view.lift));
+
+  // Degrees the picture takes in, top to bottom. In a set it is the film camera's own lens, with the film's picture
+  // laid over the stage as the page lays it there: it fills the stage, and what sticks out at the sides or the top is
+  // cut. So the first view is that very picture, whatever the shape of the window. A tall or a square film's picture would
+  // be cut to a strip that way: there the stage takes in as much as a wide picture through the same lens would, the film's
+  // picture in its middle and the rest of the place beside it.
+  function lens(aspect) {
+    if (!stand) return (view.fov || 40) * (tall ? 1.5 : 1);
+    const cut = ([x, y], a) => a <= x / y ? [y * a, y] : [x, x / a], t = Math.tan(rad(stand.lens) / 2);
+    let half = [t, t / stand.shape];
+    if (stand.shape < aspect * 0.8) return 2 * Math.atan(Math.hypot(...half) / Math.hypot(aspect, 1)) * 180 / Math.PI;
+    if (moment && moment.movie.aspect) half = cut(half, moment.movie.aspect);
+    return 2 * Math.atan(cut(half, aspect)[1]) * 180 / Math.PI;
+  }
+
+  // The camera of a set: it stands, and turns after whoever is played when they get near the edge of the picture. Until
+  // somebody moves, or the player turns it, it holds the film's own view.
+  function standStep(dt, snap) {
+    const c = active.character, b = c.main, tallness = rad(camera.fov), half = Math.atan(Math.tan(tallness / 2) * camera.aspect);
+    const turn = (keys.has('ArrowLeft') ? 1 : 0) - (keys.has('ArrowRight') ? 1 : 0), tilt = (keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0);
+    const pixel = 2 * Math.tan(tallness / 2) / (stage.clientHeight || 480);       // dragging takes hold of the picture and pulls it along
+    if (turn || tilt || look.dx || look.dy) { rig.hands = 2.5; rig.find = 0; }
+    rig.yaw += turn * 1.4 * dt + look.dx * pixel;
+    if (tilt || look.dy) { rig.tilt += tilt * 0.9 * dt + look.dy * pixel; rig.home = rig.tilt; rig.mine = true; }
+    look.dx = look.dy = 0;
+    rig.hands -= dt; rig.find -= dt;
+    let wantTurn = 0, wantTilt = 0;
+    if ((Math.hypot(b.vx, b.vz) > 0.4 || rig.find > 0) && rig.hands <= 0) {
+      const off = wrap(Math.atan2(-b.x, -b.z) - rig.yaw), easy = half * 0.4, over = Math.abs(off) - easy;
+      // the nearer to the edge of the picture, the quicker it comes after them
+      if (over > 0) wantTurn = Math.sign(off) * Math.min(4.2, over * 3.2 / Math.max(0.12, 1 - over / (half * 0.85 - easy)));
+      const floor = world.height(b.x, b.z), y = floor + 0.3 * (b.y - floor) - stand.eye, d = Math.max(0.5, Math.hypot(b.x, b.z));
+      const least = Math.atan2(y + (c.tall || b.h), d) - tallness * 0.3, most = Math.atan2(y, d) + tallness * 0.34;
+      // the film's tilt belongs to the film's view (it may look up at a planet): turned away from that, it looks level
+      const away = clamp((Math.abs(wrap(rig.yaw + rad(stand.turn))) - half * 0.5) / (half * 1.2), 0, 1);
+      const best = rig.mine ? rig.home : rig.home + (Math.min(rig.home, rad(1.5)) - rig.home) * away * away * (3 - 2 * away);
+      wantTilt = clamp(((least > most ? (least + most) / 2 : clamp(best, least, most)) - rig.tilt) * 3, -2, 2);
+    }
+    rig.turnV += (wantTurn - rig.turnV) * ease(11, dt); rig.tiltV += (wantTilt - rig.tiltV) * ease(8, dt);
+    if (snap) rig.turnV = rig.tiltV = 0;
+    rig.yaw += rig.turnV * dt;
+    rig.tilt = clamp(rig.tilt + rig.tiltV * dt, rad(-70) + tallness / 2, rad(78) - tallness / 2);
+    rig.prevPos.copy(rig.pos); rig.prevQuat.copy(rig.quat);
+    rig.pos.set(0, stand.eye, 0);
+    rig.quat.setFromEuler(turned.set(rig.tilt, rig.yaw, 0));
+    if (snap) { rig.prevPos.copy(rig.pos); rig.prevQuat.copy(rig.quat); }
+  }
 
   function rigStep(dt, snap = false) {
+    if (stand) return standStep(dt, snap);
     const c = active.character, b = c.main;
     const turn = (keys.has('ArrowLeft') ? 1 : 0) - (keys.has('ArrowRight') ? 1 : 0), tilt = (keys.has('ArrowDown') ? 1 : 0) - (keys.has('ArrowUp') ? 1 : 0);
     if (turn || tilt || look.dx || look.dy) rig.hands = 2.5;      // seconds before the camera swings round by itself again
@@ -235,10 +329,28 @@ export async function start({ canvas, stage, data, moment = null, onEvent = () =
     if (snap) { rig.prevPos.copy(rig.pos); rig.prevQuat.copy(rig.quat); }
   }
 
+  // ---------------------------------------------------------------- coming into a set
+
+  // A set opens on the film's own picture with nobody in it but who is painted there. Then they drop in from above, one
+  // after another. c.late: seconds until this one comes (0: it is here).
+  const here = () => cast.some(c => c.late > 0) ? bodies.filter(b => !(b.owner.late > 0)) : bodies;
+  function arrived(c) {
+    if (!(c.late > 0)) return true;
+    c.late -= STEP;
+    if (c.late > 0) return false;
+    c.late = 0;
+    const b = c.main, top = stand.eye + Math.hypot(b.x, b.z) * Math.tan(Math.min(1.1, rad(stand.tilt) + rad(camera.fov) / 2)) + 0.4;
+    const up = Math.max(1.5, top - b.y);
+    for (const x of c.bodies) { x.y += up; x.grounded = false; x.support = null; }
+    for (const f of c.figures) { f.pose.y += up; f.prev.y += up; }
+    return true;
+  }
+
   // ---------------------------------------------------------------- one step of time
 
   const edgeFrom = data.ground.soft_from + 5, edgeTo = data.ground.soft_to - 4;
   function softEdge() {       // no wall at the edge of the world: the grass ends, it gets dark, and you are turned back gently
+    if (world.limit) { for (const b of bodies) world.limit(b); return; }       // (a set has walls: nobody is pushed through one)
     for (const b of bodies) {
       const d = Math.hypot(b.x, b.z);
       if (d <= edgeFrom) continue;
@@ -259,9 +371,10 @@ export async function start({ canvas, stage, data, moment = null, onEvent = () =
     time += STEP; steps++;
     env.time = time; env.played = active.character.main;
     const inp = playing ? readKeys() : null;
+    if (inp && (inp.mx || inp.mz || inp.jump || inp.dash)) moved = true;
     for (const c of cast) c.keep();
-    for (const c of cast) c.step(STEP, c === active.character ? inp : null, env);
-    collide(bodies);
+    for (const c of cast) if (arrived(c)) c.step(STEP, c === active.character ? inp : null, env);
+    collide(here());
     softEdge();
     // bumping moved some of them after they had said where they stand: say it again
     for (const c of cast) c.figures.forEach((f, i) => { const b = c.bodies[i]; f.pose.x = b.x; f.pose.y = b.y; f.pose.z = b.z; });
@@ -285,6 +398,7 @@ export async function start({ canvas, stage, data, moment = null, onEvent = () =
     const w = stage.clientWidth || 832, h = stage.clientHeight || 480;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
+    camera.fov = lens(camera.aspect);
     camera.updateProjectionMatrix();
   }
   new ResizeObserver(resize).observe(stage);
@@ -313,7 +427,7 @@ export async function start({ canvas, stage, data, moment = null, onEvent = () =
     onEvent({ type: 'quality', quality: speed.quality });
   }
 
-  let last = performance.now(), acc = 0, raf = 0, drawn = 0;
+  let last = performance.now(), acc = 0, raf = 0, drawn = 0, easy = false, shown = 0;
   function frame(now) {
     raf = requestAnimationFrame(frame);
     let dt = (now - last) / 1000;
@@ -324,6 +438,8 @@ export async function start({ canvas, stage, data, moment = null, onEvent = () =
     let n = 0;
     while (acc >= STEP && n < 6) { step(); acc -= STEP; n++; }
     if (acc >= STEP) acc = 0;
+    if (easy && !playing && now - shown < 240) return;     // a model is at work and nobody steers: leave the graphics chip to it
+    shown = now;
     draw(acc / STEP);
   }
   function draw(alpha) {
@@ -334,11 +450,11 @@ export async function start({ canvas, stage, data, moment = null, onEvent = () =
     for (const c of cast) {
       for (let i = 0; i < c.figures.length; i++) {
         const g = c.figures[i].group, b = c.bodies[i];
-        g.visible = c === active.character
-          || Math.hypot(camera.position.x - g.position.x, camera.position.y - (g.position.y + b.h * 0.5), camera.position.z - g.position.z) > b.r + 0.65;
+        g.visible = !(c.late > 0) && (c === active.character
+          || Math.hypot(camera.position.x - g.position.x, camera.position.y - (g.position.y + b.h * 0.5), camera.position.z - g.position.z) > b.r + 0.65);
       }
     }
-    world.setBodies(bodies);
+    world.setBodies(here());
     world.update(time + alpha * STEP, camera, renderer.domElement.height / 600);
     renderer.render(world.scene, camera);
     drawn++;
@@ -359,25 +475,45 @@ export async function start({ canvas, stage, data, moment = null, onEvent = () =
       active = p;
       p.character.played = true;
       events.push({ step: steps, what: 'play as', who: p.id });
-      rig.hands = 0;
-      rig.lookTo = rad(p.character.look ?? data.camera.pitch ?? 8);
+      rig.hands = 0; rig.find = 1.6;
+      rig.lookTo = rad(p.character.look ?? view.pitch ?? 8);
       onEvent({ type: 'player', id: p.id, name: p.name });
     },
     // everyone back where they started, and the tape empty
     restart(keepCamera = false) {
+      moved = false;
       letGo();
       arrange();
       tape.clear(); events = []; steps = 0;
-      if (!keepCamera) { rig.yaw = rad(-(data.start.facing || 0)); rig.hands = 0; rig.lookTo = rad(active.character.look ?? data.camera.pitch ?? 8); rigStep(STEP, true); }
+      for (const c of cast) c.late = 0;
+      if (!keepCamera) {
+        rig.yaw = -rad(facing); rig.hands = rig.find = 0;
+        if (stand) { rig.tilt = rig.home = rad(stand.tilt); rig.mine = false; }
+        else rig.lookTo = rad(active.character.look ?? view.pitch ?? 8);
+        rigStep(STEP, true);
+      }
       onEvent({ type: 'restart' });
     },
     // open on the film's own view of the place, and hold it there until go()
     fromFilm(seconds = 2.6) {
+      if (stand) {               // in a set that view is the picture itself, and nobody is in it yet
+        rig.yaw = -rad(facing); rig.tilt = rig.home = rad(stand.tilt); rig.hands = rig.find = 0; rig.mine = false;
+        for (const p of players) if (p.inShot) p.character.late = Infinity;
+        rigStep(STEP, true);
+        draw(1);
+        return;
+      }
       const f = filmCamera();
       rig.from = { pos: f.pos, quat: f.quat, t: 0, seconds, held: true };
       rigStep(STEP, true);
     },
-    go() { if (rig.from) rig.from.held = false; },
+    go() {
+      if (rig.from) rig.from.held = false;
+      if (!stand) return;
+      const coming = players.filter(p => p.inShot).sort((a, b) => (b === active) - (a === active));
+      coming.forEach((p, i) => { p.character.late = 0.1 + i * 0.32; });
+      tape.clear(); events = []; steps = 0;
+    },
     seconds: () => tape.count / HZ,
     // the last minute as one thing to save: the camera and every figure, a row of numbers for each
     play() {
@@ -386,7 +522,7 @@ export async function start({ canvas, stage, data, moment = null, onEvent = () =
       const cam = {};
       for (const k of ['x', 'y', 'z']) cam[k] = tape.read('cam.' + k, 3);
       for (const k of ['qx', 'qy', 'qz', 'qw']) cam[k] = tape.read('cam.' + k, 5);
-      cam.fov = fov;
+      cam.fov = Math.round(camera.fov * 1000) / 1000;
       const from = steps - n;
       return {
         world: data.id, hz: HZ, steps: n, seconds: Math.round(n / HZ * 100) / 100, who: active.name,
@@ -405,11 +541,12 @@ export async function start({ canvas, stage, data, moment = null, onEvent = () =
     stats() {
       const f = speed.frames.slice(-120), sum = f.reduce((a, b) => a + b, 0), info = renderer.info.render;
       return { fps: f.length ? Math.round(f.length / sum * 10) / 10 : 0, slowest_ms: f.length ? Math.round(Math.max(...f) * 1000) : 0,
-        frames: drawn, steps, quality: speed.quality, lowered_at_fps: speed.lowered.slice(), pixels: renderer.getPixelRatio(),
+        frames: drawn, steps, easy: easy && !playing, quality: speed.quality, lowered_at_fps: speed.lowered.slice(), pixels: renderer.getPixelRatio(),
         size: [renderer.domElement.width, renderer.domElement.height], triangles: info.triangles, calls: info.calls,
         blades: world.grass.reduce((n, m) => n + m.geometry.instanceCount, 0), bodies: bodies.length };
     },
     setQuality,
+    easy(on) { easy = !!on; },
     // where everyone is (for looking at a play from outside)
     where() {
       return Object.fromEntries(cast.map(c => [c.id, { x: +c.main.x.toFixed(3), y: +c.main.y.toFixed(3), z: +c.main.z.toFixed(3),
@@ -424,7 +561,11 @@ export async function start({ canvas, stage, data, moment = null, onEvent = () =
         done(api.where()[active.character.id]);
       }, seconds * 1000));
     },
-    turn(yaw, pitch, arm) { if (yaw !== undefined) rig.yaw = yaw; if (pitch !== undefined) { rig.pitch = pitch; rig.lookTo = null; } rig.arm = arm || 0; rig.hands = 1e9; },
+    turn(yaw, pitch, arm) {
+      if (yaw !== undefined) rig.yaw = yaw;
+      if (pitch !== undefined) { rig.pitch = rig.tilt = rig.home = pitch; rig.lookTo = null; rig.mine = true; }
+      rig.arm = arm || 0; rig.hands = 1e9; rig.find = 0;
+    },
     facing: () => active.character.yaw,
     // go on for this many seconds at once, with these keys held down, and draw the end of it: the same steps as
     // live play, without waiting for the screen (for the check, and for a later stage that films a play)
@@ -443,8 +584,7 @@ export async function start({ canvas, stage, data, moment = null, onEvent = () =
   };
 
   setQuality(0);
-  api.playAs((players.find(p => p.inShot) || players[players.length - 1]).id);
-  if (!moment) api.playAs(players.find(p => p.kind === 'beefcake').id);
+  api.playAs(((shot.length && players.find(p => p.inShot)) || players.find(p => p.kind === 'beefcake')).id);
   api.restart();
   events = [];
   draw(1);

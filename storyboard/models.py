@@ -303,6 +303,29 @@ KITS = [
                  "note": "Seed-VC is free software under the GPL-3.0 licence. It is installed as a program of its own "
                          "in the voice-engine folder and the app only talks to it. Make voices only of yourself, or of "
                          "people who said yes. Apple silicon Macs only, so far."}},
+    # The two kits for making a world from a shot's picture (worlds.py); the rest of the Worlds page needs neither.
+    {"id": "around", "kind": "files", "optional": True, "title": "Worlds: the look-around helper",
+     "about": "Helps the picture model paint what lies all the way round a shot's picture, so that the two ends of it meet. "
+              "Only making a world from a movie's picture uses it. An extra. Needs the Pictures kit.",
+     "repo": "nomadoor/qwen-image-2.1-360-panorama-outpaint-lora",
+     "files": [
+         {"path": "qwen_image_2_1_360_panorama_outpaint_lora_v0_1.safetensors", "folder": "loras",
+          "bytes": 159435984, "what": "the add-on for the picture model"},
+     ],
+     "licence": {"name": "qwen-research", "url": "https://huggingface.co/nomadoor/qwen-image-2.1-360-panorama-outpaint-lora",
+                 "note": "Released under the Qwen Research licence, like the picture model it belongs to. Read it on the "
+                         "model's page before you use the worlds commercially."}},
+    {"id": "depth", "kind": "files", "optional": True, "title": "Worlds: the distance model (MoGe 2)",
+     "about": "Works out from a picture how far away everything in it is, so that a character can walk about in it. "
+              "Only making a world from a movie's picture uses it. An extra.",
+     "repo": "Comfy-Org/MoGe",
+     "files": [
+         {"path": "geometry_estimation/moge_2_vitl_normal_fp16.safetensors", "folder": "geometry_estimation",
+          "bytes": 661859924, "what": "the distance model"},
+     ],
+     "licence": {"name": "cc-by-nc-sa-4.0", "url": "https://huggingface.co/microsoft/moge-2-vitl-normal",
+                 "note": "Not for commercial use: Microsoft, who made this model, licenses its trained files under "
+                         "CC BY-NC-SA 4.0. (The copy made for ComfyUI, which is the one downloaded here, is labelled MIT.)"}},
 ]
 KIT = {k["id"]: k for k in KITS}
 

@@ -7,8 +7,12 @@ movie's pictures but a small 3D copy of them, built in code:
 
   - A world is data: a file in the worlds/ folder (plain.json is the black-sky plain of The Great Pour) that says
     what the ground is, what is in the sky, what floats around and where everyone starts. worlds/world.js builds
-    the place from it with the three.js that is already in vendor/; nothing is downloaded. A set made by an AI
-    model (a 3D file) can be named in a world's data later; loading one is not built yet.
+    the place from it with the three.js that is already in vendor/; nothing is downloaded.
+  - Or a world is made from a movie's own picture: a "set", everything that can be seen from the spot where the
+    film's camera stood, all the way round it, as two pictures (the colours, and how near everything is). Each has a
+    folder in data/worlds/sets/ (world.json and the files it names), and worlds/set.js opens it. Making one is a job
+    in the app's queue ("making a world" below): the picture model paints what lies round the shot's picture, which
+    takes minutes, and world_maker.py does the rest in under two.
   - The characters are built in code too (worlds/cast.js): the Wellingtons, Randall and a beefcake, from balls and
     eggs, with paint cut from the owner's own paintings (worlds/paint/). A movie's character is matched to one of
     them by its name, else by the words of its look (built_for).
@@ -21,10 +25,16 @@ movie's pictures but a small 3D copy of them, built in code:
 
 The page asks for its own small state (/worlds/state); it never reads the app's big /api/state.
 """
+import array
 import copy
+import errno
 import json
+import math
 import os
 import re
+import shutil
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -40,8 +50,26 @@ PLAY_SECONDS = 180           # the longest play that is taken (the page keeps th
 PLAY_BYTES = 16_000_000      # and the biggest, as it arrives
 PLAY_NAME = re.compile(r"^play-\d{8}-\d{6}(?:-\d+)?\.json$")
 FILE_NAME = re.compile(r"^(?:paint/)?[a-z0-9][a-z0-9\-]*\.(?:js|json|jpg|png)$")
+SET_NAME = re.compile(r"^set-[a-z0-9]+(?:-[a-z0-9]+)*$")
+SET_FILE = re.compile(r"^(set-[a-z0-9]+(?:-[a-z0-9]+)*)/([a-z0-9][a-z0-9\-]*\.(?:json|bin|jpg|png))$")
 SHOWN = 12                   # saved plays listed on the page
-_LOCK = threading.Lock()     # one play is written at a time
+_LOCK = threading.Lock()     # one play is written at a time, one folder for a new world is begun at a time
+
+# Making a world from a shot's picture. The seconds were measured on an M4 with 24 GB on 14 December 2026: the painted
+# picture took 8 to 12 minutes, everything after it under two.
+PAINT_SECONDS = 640
+FINISH_SECONDS = 110
+SEED = 1717                  # the one both tested worlds were painted with; a second try at a shot takes the next one
+AROUND = (2048, 1024)        # the size of the picture that is painted (world_maker.SMALL)
+JOIN_LORA = "qwen_image_2_1_360_panorama_outpaint_lora_v0_1.safetensors"   # helps the two ends of it to meet
+DEPTH_MODEL = "moge_2_vitl_normal_fp16.safetensors"                        # tells how far away everything is
+EYE = 1.1                    # metres: how high the film's camera is taken to stand; a beefcake is one metre tall
+ROOM = 20e9                  # bytes: on a Mac the picture model spills up to 13 GB onto the disk while it paints
+# The stand-in (STORYBOARD_WORLD_STANDIN=1): nothing is painted and no model is used. A world is then a blurred copy of
+# the shot's picture over flat ground, so that the page and the queue can be tried anywhere (windows/check.py does).
+STANDIN = os.environ.get("STORYBOARD_WORLD_STANDIN") == "1"
+STANDIN_WAIT = float(os.environ.get("STORYBOARD_WORLD_STANDIN_SECONDS") or 6)
+_MAKER = {"proc": None}      # world_maker.py while it runs, for stop()
 
 # Which built character (worlds/cast.js) plays a movie's character: by its name first, then by the words of its look.
 BUILT = (
@@ -69,8 +97,95 @@ def worlds():
             continue
         if isinstance(w, dict) and w.get("kind") == "world":
             out.append({"id": f.stem, "name": str(w.get("name") or f.stem), "about": str(w.get("about") or ""),
-                        "match": [str(x).lower() for x in w.get("match") or () if str(x).strip()]})
+                        "data": f"/worlds/{f.name}", "match": [str(x).lower() for x in w.get("match") or () if str(x).strip()]})
     return out
+
+
+def sets_folder():
+    return A.DATA / "worlds" / "sets"
+
+
+def made():
+    """The worlds made from a movie's own pictures, newest first. A folder counts once its world.json is there (it is
+    written last) and the two pictures it names are too."""
+    out = []
+    if not sets_folder().is_dir():
+        return out
+    for d in sets_folder().iterdir():
+        if not SET_NAME.match(d.name):
+            continue
+        try:
+            w = json.loads((d / "world.json").read_text(encoding="utf-8"))
+            files = [d / Path(str(w["ground"][k])).name for k in ("around", "nearness")]
+            size = sum(f.stat().st_size for f in d.iterdir() if f.is_file())
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if w.get("kind") != "world" or not all(f.is_file() for f in files):
+            continue
+        src = w.get("from") if isinstance(w.get("from"), dict) else {}
+        picture = Path(str((w.get("film") or {}).get("picture") or "")).name
+        out.append({"id": d.name, "name": str(w.get("name") or d.name), "about": str(w.get("about") or ""),
+                    "data": f"/worlds/sets/{d.name}/world.json", "made": w.get("made") or 0, "bytes": size,
+                    "picture": f"/worlds/sets/{d.name}/{picture}" if picture and (d / picture).is_file() else None,
+                    "project": str(src.get("project") or ""), "shot": str(src.get("shot") or ""),
+                    "movie": str(src.get("movie") or ""), "number": src.get("number"), "laid_in": w.get("laid_in", True)})
+    return sorted(out, key=lambda w: -w["made"])
+
+
+def made_for(pid, sid):
+    """The newest world made from this shot's picture, or None."""
+    return next((w for w in made() if w["project"] == pid and w["shot"] == sid), None)
+
+
+def change_set(name, b):
+    """Another name for a made world, or another size for everyone in it (how high its camera is taken to stand: the
+    higher, the smaller everyone is in the place)."""
+    f = sets_folder() / name / "world.json"
+    try:
+        w = json.loads(f.read_text(encoding="utf-8"))
+        ground = w["ground"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise ValueError("That world is no longer there.")
+    if "name" in b:
+        w["name"] = one_line(b.get("name"), 60) or w.get("name") or name
+    if "eye" in b:
+        try:
+            ground["eye"] = round(min(6.0, max(0.5, float(b["eye"]))), 3)
+        except (TypeError, ValueError):
+            raise ValueError("That is not a size.")
+    A.atomic_write(f, w)
+    return {"ok": True, "made": made(), "making": making()}
+
+
+def remove_set(name):
+    """Put a made world, or one that was never finished, into the app's trash folder."""
+    d = sets_folder() / name
+    with A.LOCK:
+        mine = [j for j in A.S["jobs"] if j["kind"] == "world" and j.get("set") == name]
+        if any(j["status"] == "running" for j in mine):
+            raise ValueError("This world is being made right now. Stop it first.")
+        if mine:
+            A.S["jobs"] = [j for j in A.S["jobs"] if j not in mine]
+            A.save_state()
+    if d.is_dir():
+        to_trash(d)
+    return {"ok": True, "made": made(), "making": making()}
+
+
+def to_trash(d):
+    """Move a world's folder into the app's trash folder, whole or not at all. (shutil.move alone would copy it and then
+    delete half of it when, on Windows, one of its files is still on its way to a page.)"""
+    target, until = A.TRASH / f"{d.name}_{int(time.time())}", time.time() + 2
+    while True:
+        try:
+            return os.rename(d, target)
+        except OSError as e:
+            if e.errno == errno.EXDEV:         # the trash folder is on another disk
+                return shutil.move(str(d), str(target))
+            if time.time() > until:
+                A.log("worlds: could not remove", d.name, e)
+                raise ValueError("This world is in use just now. Close the page that shows it and try again.")
+            time.sleep(0.1)
 
 
 def world_for(words):
@@ -82,6 +197,438 @@ def world_for(words):
         if any(m in low for m in w["match"]):
             return w["id"], True
     return (all_worlds[0]["id"] if all_worlds else ""), False
+
+
+# ---------------------------------------------------------------- making a world from a shot's picture
+#
+# A world being made is a folder in data/worlds/sets/ from the start: still.png (a copy of the shot's picture) and
+# recipe.json (what was asked for). The job adds painted.png, the one part that takes minutes, so a job that is
+# stopped or fails after it carries on from there; world.json comes last, and with it the world counts as made.
+
+def one_line(text, most):
+    return " ".join(str(text or "").split())[:most].strip()
+
+
+# words of a shot's description that are about someone, or about how the picture is made, not about the place
+_SOMEONE = re.compile(r"\b(creatures?|characters?|penguins?|animals?|people|persons?|m[ae]n|wom[ae]n|boys?|girls?|child(?:ren)?|"
+                      r"crowds?|herd|nobody|no one|he|she|his|her|close-ups?|closeups?|camera|lens|frame|picture|film still|"
+                      r"photorealistic|35mm)\b", re.I)
+_SMALL_WORDS = {"a", "an", "the", "of", "in", "on", "at", "by", "to", "for", "from", "with", "and", "or", "under", "over",
+                "made", "beside", "where", "its"}
+
+
+def shared_start(text, others):
+    """The length of what most of a movie's shots open with: its look, the same words in every shot."""
+    if len(others) < 3:
+        return 0
+    ends = sorted((next((i for i, (a, b) in enumerate(zip(text, o)) if a != b), min(len(text), len(o))) for o in others),
+                  reverse=True)
+    n = ends[int(len(ends) * 0.6)]                        # as long as at least six of ten shots share it
+    cut = max(text.rfind(c, 0, n) for c in (": ", ". ", "; "))
+    return cut + 2 if cut > 0 else 0
+
+
+def place_words(p, shot):
+    """(words for what lies round a shot, a name for the place): a first suggestion, for the person to change. The
+    shot's description, without the look all shots share, whoever is in it and how it is filmed."""
+    text = " ".join((shot.get("text") or "").split())
+    others = [" ".join((s.get("text") or "").split()) for s in p.get("shots") or [] if s.get("id") != shot.get("id")]
+    text = text[shared_start(text, [o for o in others if o]):]
+    names = [w for c in p.get("cast") or [] for w in [(c.get("name") or "").strip()] if w]
+    parts = []
+    for part in re.split(r"(?<=[.;])\s+", text):
+        low = part.lower()
+        if part and not _SOMEONE.search(part) and not any(re.search(r"\b" + re.escape(n.lower()), low) for n in names):
+            parts.append(part.strip(" ;.,"))
+    words = re.sub(r"\b(?:softly |slightly |all )?(?:out of focus|blurred),? ?", "", "; ".join(parts))
+    words = one_line(re.sub(r"^behind (?:it|them|him|her|us),? ", "", words, flags=re.I), 900)
+    first = re.split(r"[:;,.]", words)[0].strip()
+    first = re.sub(r"^(?:at (?:night|dawn|dusk|sunset|sunrise|noon|midnight)\s+)?(?:on|in|at|inside|above|under|over|by|near)\s+",
+                   "", first, flags=re.I)
+    said = first.split()
+    name, small = said[:6], [w.lower() in _SMALL_WORDS for w in said]
+    if len(said) > 6 and not small[6] and any(small[2:6]):      # cut in the middle of something: end before it began
+        name = name[:max(i for i in range(2, 6) if small[i])]
+    while name and name[-1].lower() in _SMALL_WORDS:
+        name.pop()
+    name = " ".join(name)
+    return words, (name[:1].upper() + name[1:]) if name else ""
+
+
+FILL = "Fill the green areas to complete a seamless 360° equirectangular panorama."     # what the join helper listens for
+KEEP = ("Keep the placed photo as it is, only aligning it with the surrounding scene. "
+        "The left and right edges of the panorama join seamlessly.")
+
+
+def around_text(words):
+    """What the picture model is told. The frame is the one both tested worlds were painted with; what lies round the
+    shot is the person's own words."""
+    words = one_line(words, 1200).rstrip(" .;:,")
+    return (f"{FILL} Fill the green area with the rest of the same place, in the same look, colors and light as the placed "
+            f"photo{': ' + words if words else ''}. What lies below the horizon in the placed photo goes on to the left, to "
+            "the right and behind the viewer and fills the whole lower half of the panorama, and its sky fills the whole "
+            "upper half. One straight level horizon across the middle of the panorama. Nobody in the picture, no "
+            f"creatures, no text. {KEEP}")
+
+
+def around_graph(words, seed, picture, prefix):
+    """The app's own picture job (qwen_graph) looking at the green canvas, with the join helper between the picture
+    model and its cache, and the canvas shown to the model at about its full size."""
+    g = A.qwen_graph(around_text(words), *AROUND, seed, prefix, [picture])
+    g["5"] = {"class_type": "LoraLoaderModelOnly",
+              "inputs": {"model": ["2", 0], "lora_name": JOIN_LORA, "strength_model": 0.8}}
+    g["6"]["inputs"]["model"] = ["5", 0]
+    g["7"]["inputs"]["resolution"] = 1024
+    return g
+
+
+def engine():
+    """ComfyUI's folder: world_maker.py runs on its Python and uses its code for the distances. (Another folder can be
+    named for a copy of the app that has no engine of its own, to try the page.)"""
+    return Path(os.environ.get("STORYBOARD_WORLD_ENGINE") or A.models.COMFY_DIR)
+
+
+def engine_python():
+    venv = engine() / ".venv"
+    return venv / "Scripts" / "python.exe" if A.models.WINDOWS else venv / "bin" / "python"
+
+
+def why_not():
+    """Why no world can be made on this computer yet, as one sentence for the person, or ""."""
+    if STANDIN:
+        return ""
+    if not engine_python().exists():
+        return f"The picture engine is not installed yet. Double-click {A.models.SETUP_FILE} in the app's folder."
+    why = A.why_no("picture")
+    if why:
+        return why
+    if not A.refs_available():
+        return ("Making a world needs the prompt reader that comes with the Pictures kit: the one that can look at a "
+                "picture. Open Models and download the Pictures kit.")
+    missing = [A.models.KIT[k] for k in ("around", "depth") if not A.models.kit_ready(k)]
+    if missing:
+        size = sum(f["bytes"] for k in missing for f in k["files"])
+        names = " and ".join(k["title"].split(": ")[-1].split(" (")[0] for k in missing)
+        return (f"Making a world also needs {names}: {size / 1e6:.0f} MB to download. Open Models and press Download "
+                "on the " + ("card" if len(missing) == 1 else "two cards") + " named Worlds.")
+    return ""
+
+
+def recipe_of(d):
+    try:
+        r = json.loads((d / "recipe.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return r if isinstance(r, dict) else None
+
+
+def job_folder(job):
+    name = str(job.get("set") or "")
+    return sets_folder() / name if SET_NAME.match(name) else None
+
+
+def start_making(b):
+    """Queue a world from a shot's own picture: {"project", "shot", "horizon" (where it is in the picture: 0 the top,
+    1 the bottom), "words" (what lies round it), "name"}."""
+    pid, sid = str(b.get("project") or ""), str(b.get("shot") or "")
+    with A.LOCK:
+        p = copy.deepcopy(A.P.get(pid))
+    if not p:
+        raise ValueError("That project no longer exists.")
+    i, s = A.find_shot(p, sid)
+    if s is None:
+        raise ValueError("That shot no longer exists.")
+    picture = A.media_dir(pid) / s["image"] if s.get("image") else None
+    if not picture or not picture.is_file():
+        raise ValueError("This shot has no picture of its own, so there is nothing to make a world from.")
+    why = why_not()
+    if why:
+        raise ValueError(why)
+    try:
+        horizon = round(float(b.get("horizon")), 4)
+    except (TypeError, ValueError):
+        raise ValueError("Say where the horizon is first: drag the line in the picture.")
+    if not 0.05 <= horizon <= 0.95:
+        raise ValueError("The horizon has to lie inside the picture.")
+    with A.LOCK:
+        if any(j["kind"] == "world" and j["project"] == pid and j["shot"] == sid and j["status"] in ("waiting", "running")
+               for j in A.S["jobs"]):
+            raise ValueError("This place is already being made into a world.")
+    if not STANDIN and A.models.SYSTEM == "Darwin" and shutil.disk_usage(A.DATA).free < ROOM:
+        raise ValueError(f"This computer's disk has only {shutil.disk_usage(A.DATA).free / 1e9:.0f} GB free. While the picture "
+                         "model paints what lies round the shot it needs about 20 GB there. Make some room first.")
+    stem = "set-" + re.sub(r"[^a-z0-9]", "", pid.lower()) + "-" + re.sub(r"[^a-z0-9]", "", sid.lower())
+    with _LOCK:
+        n = 1
+        while (sets_folder() / (stem if n == 1 else f"{stem}-{n}")).exists():
+            n += 1
+        d = sets_folder() / (stem if n == 1 else f"{stem}-{n}")
+        d.mkdir(parents=True)
+    still = "still" + (picture.suffix.lower() if picture.suffix.lower() in (".png", ".jpg") else ".png")
+    if picture.suffix.lower() == Path(still).suffix:
+        shutil.copyfile(picture, d / still)
+    else:
+        play.grab(picture, 0, d / still)
+    name = one_line(b.get("name"), 60) or f"Shot {i + 1}"
+    if n > 1 and name in {w["name"] for w in made() + making() if w["project"] == pid and w["shot"] == sid}:
+        name = f"{name[:56]} {n}"                          # the same place again: so the two can be told apart
+    A.atomic_write(d / "recipe.json", {
+        "project": pid, "shot": sid, "number": i + 1, "movie": p.get("name") or "", "picture": s["image"], "still": still,
+        "name": name, "words": one_line(b.get("words"), 1200), "horizon": horizon,
+        "shape": p.get("shape", "wide"), "seed": SEED + n - 1, "asked": round(time.time(), 3)})
+    with A.LOCK:
+        if pid not in A.P:
+            raise ValueError("That project no longer exists.")
+        A.add_job(pid, sid, "world", set=d.name)
+        A.save_state()
+    return {"ok": True, "set": d.name, "made": made(), "making": making()}
+
+
+def make_again(name):
+    """Carry on with a world that was stopped or did not work: what was painted already is used again."""
+    r = recipe_of(sets_folder() / name)
+    if not r:
+        raise ValueError("That world is no longer there.")
+    with A.LOCK:
+        mine = [j for j in A.S["jobs"] if j["kind"] == "world" and j.get("set") == name]
+        if any(j["status"] in ("waiting", "running") for j in mine):
+            raise ValueError("This world is already being made.")
+        if r.get("project") not in A.P:
+            raise ValueError("The movie this world belongs to was deleted, so it cannot be finished.")
+        A.S["jobs"] = [j for j in A.S["jobs"] if j not in mine]
+        A.add_job(r["project"], r.get("shot"), "world", set=name)
+        A.save_state()
+    return {"ok": True, "made": made(), "making": making()}
+
+
+def making():
+    """The worlds that are not finished: waiting in the app's queue, being made, or stopped."""
+    out, now = [], time.time()
+    if not sets_folder().is_dir():
+        return out
+    folders = [d for d in sets_folder().iterdir() if SET_NAME.match(d.name) and not (d / "world.json").is_file()]
+    with A.LOCK:
+        busy, ahead = [j for j in A.S["jobs"] if j["status"] in ("running", "waiting")], 0.0
+        before = {}
+        for j in sorted(busy, key=lambda j: j["status"] != "running"):        # the order they are made in
+            v = A.job_view(j, now)
+            before[j["id"]] = ahead
+            ahead += v.get("remaining", v["estimate"])
+        for d in folders:
+            r = recipe_of(d)
+            if not r:
+                continue
+            j = next((j for j in reversed(A.S["jobs"]) if j["kind"] == "world" and j.get("set") == d.name), None)
+            v = A.job_view(j, now) if j else {"status": "cancelled"}
+            phase = v.get("phase") or ""
+            if phase.startswith("Step"):
+                phase = "Painting everything round the shot: " + phase[0].lower() + phase[1:]
+            picture = d / Path(str(r.get("still") or "-")).name
+            out.append({"id": d.name, "name": str(r.get("name") or d.name), "movie": str(r.get("movie") or ""),
+                        "project": str(r.get("project") or ""), "shot": str(r.get("shot") or ""), "number": r.get("number"),
+                        "picture": f"/worlds/sets/{d.name}/{picture.name}" if picture.is_file() else None,
+                        "asked": r.get("asked") or 0, "painted": (d / "painted.png").is_file(),
+                        "job": j["id"] if j else None, "status": v["status"], "error": v.get("error") or "", "phase": phase,
+                        "progress": v.get("progress"), "remaining": v.get("remaining"), "estimate": v.get("estimate"),
+                        "ahead": round(before.get(j["id"], 0)) if j else None})
+    return sorted(out, key=lambda w: w["asked"])
+
+
+def making_facts():
+    """What the page says before a world is asked for: can it be made here, how long it takes, and how the queue stands."""
+    with A.LOCK:
+        now, st = time.time(), A.S["settings"]
+        views = [A.job_view(j, now) for j in A.S["jobs"] if j["status"] in ("waiting", "running")]
+        return {"why_not": why_not(), "seconds": round(new_seconds()), "mode": st["mode"], "night_start": st["night_start"],
+                "runs_now": A.allowed_to_run(), "jobs": len(views), "standin": STANDIN,
+                "running": any(v["status"] == "running" for v in views),
+                "ahead": round(sum(v.get("remaining", v["estimate"]) for v in views))}
+
+
+# what app.py asks about a job of this kind (as it does with play.py's)
+
+def label(job):
+    p = A.P.get(job["project"]) or {}
+    d = job_folder(job)
+    for f in ("world.json", "recipe.json") if d else ():        # (a made world can have been given another name since)
+        try:
+            return f"World, “{json.loads((d / f).read_text(encoding='utf-8'))['name']}”: {p.get('name', '')}"
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return f"World (removed): {p.get('name', '')}"
+
+
+def link(job):
+    """Where a click on the job in the queue goes: the world when it is made, else the page that shows it coming."""
+    d = job_folder(job)
+    return f"/worlds?world={d.name}" if d and (d / "world.json").is_file() else "/worlds"
+
+
+def blocked(job):
+    """None = ready (see app.blocked)."""
+    d = job_folder(job)
+    r = recipe_of(d) if d else None
+    return None if r and (d / Path(str(r.get("still") or "-")).name).is_file() else "This world was removed."
+
+
+def new_seconds():
+    return STANDIN_WAIT if STANDIN else (PAINT_SECONDS + FINISH_SECONDS) * A.S["calib"]["world"]
+
+
+def estimate_job(job):
+    d = job_folder(job)
+    paints = job.get("paints", True) if job["status"] != "waiting" else not (d and (d / "painted.png").is_file())
+    return new_seconds() if paints or STANDIN else FINISH_SECONDS
+
+
+def calib_key(job):
+    """Only a job that had the picture painted teaches how long the next one takes."""
+    return None if STANDIN or not job.get("paints", True) else "world"
+
+
+def run(job):
+    """Make the world. Called by app.run_job inside the app's one heavy lock."""
+    d = job_folder(job)
+    r = recipe_of(d) if d else None
+    if not r:
+        raise A.JobFailed("This world was removed.")
+    still = d / Path(str(r["still"])).name
+    job.pop("painted_at", None)   # left from an earlier start, when the app was closed in the middle
+    job["paints"] = not (d / "painted.png").is_file()
+    if STANDIN:
+        facts = standin(job, d, r, still)
+    else:
+        why = why_not()
+        if why:
+            raise A.JobFailed(why)
+        files = {k: str(d / v) for k, v in (("canvas", "canvas.png"), ("painted", "painted.png"), ("around", "around.png"),
+                                            ("nearness", "nearness.bin"))}
+        files.update(still=str(still), horizon=r["horizon"], comfy=str(engine()),
+                     model=str(engine() / "models" / "geometry_estimation" / DEPTH_MODEL))
+        if job["paints"] or not (d / "canvas.png").is_file():
+            job["stage"] = "Putting the shot’s picture in the middle of an empty one"
+            maker(job, "canvas", files, d)
+        if job["paints"]:
+            paint(job, d, r)
+            job["painted_at"] = time.time()
+        make_room(job)
+        facts = maker(job, "finish", files, d)
+    A.atomic_write(d / "world.json", {
+        "kind": "world", "name": r["name"], "about": "", "made": round(time.time(), 3),
+        "ground": {"kind": "set", "around": "around.png", "nearness": "nearness.bin", **facts["ground"], "eye": EYE},
+        "film": {**facts["film"], "picture": still.name}, "laid_in": facts["laid_in"], "fit": facts.get("fit"),
+        "from": {k: r.get(k) for k in ("project", "shot", "number", "movie")}})
+    for f in ("canvas.png", "job.json"):      # painted.png stays: the rest can be done again from it
+        (d / f).unlink(missing_ok=True)
+    A.log(f"{job['id']}: world {d.name} made: {json.dumps({k: facts.get(k) for k in ('laid_in', 'fit', 'picture', 'took')})}")
+
+
+def paint(job, d, r):
+    """The picture engine paints everything round the shot: the part that takes minutes."""
+    job["stage"] = "Starting the picture engine"
+    A.ensure_comfy()
+    job["stage"] = "Loading the picture model"
+    folder_in = A.COMFY_DIR / "input"
+    folder_in.mkdir(parents=True, exist_ok=True)
+    name = f"storyboard_{job['id']}_around.png"
+    leftovers = [folder_in / name]
+    try:
+        shutil.copyfile(d / "canvas.png", folder_in / name)
+        produced = A.submit_and_wait(job, around_graph(r.get("words"), int(r.get("seed") or SEED), name, f"storyboard/{job['id']}"))
+        leftovers.append(produced)
+        shutil.copyfile(produced, d / "painted.png.tmp")
+        os.replace(d / "painted.png.tmp", d / "painted.png")
+    finally:
+        for f in leftovers:
+            f.unlink(missing_ok=True)
+
+
+def make_room(job):
+    """The distances take 5 to 7 GB for a minute. So other work in the picture engine (a film kit's, say) is waited for,
+    and then the engine gives back the memory its models hold."""
+    while True:
+        if job.get("cancel"):
+            raise A.JobCancelled()
+        q = A.comfy_queue()
+        if not q or not q.get("others"):
+            break
+        job["stage"] = "Waiting: the picture engine is busy with other work"
+        time.sleep(3)
+    if q:
+        job["stage"] = "Making room in memory"
+        A.free_engine_memory()
+        time.sleep(4)          # the engine gets to it a moment later
+
+
+def maker(job, what, files, d):
+    """Run one of world_maker.py's two calls, pass on what it says it is doing, and return what it found."""
+    (d / "job.json").write_text(json.dumps(files), encoding="utf-8")
+    proc = subprocess.Popen([str(engine_python()), "-I", "-B", "-X", "utf8", str(HERE / "world_maker.py"), what, str(d / "job.json")],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
+                            errors="replace")
+    _MAKER["proc"] = proc
+    answer, err = {}, []
+
+    def listen():
+        for line in proc.stdout:
+            try:
+                said = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(said, dict):
+                if said.get("stage"):
+                    job["stage"] = str(said["stage"])
+                answer.update(said)
+    readers = [threading.Thread(target=listen, daemon=True), threading.Thread(target=lambda: err.extend(proc.stderr), daemon=True)]
+    for t in readers:
+        t.start()
+    try:
+        while proc.poll() is None:
+            if job.get("cancel"):
+                A.models.stop_process(proc)
+                raise A.JobCancelled()
+            time.sleep(0.25)
+    finally:
+        _MAKER["proc"] = None
+    for t in readers:
+        t.join(timeout=5)
+    if proc.returncode != 0 or not answer.get("ok"):
+        A.log(f"world_maker {what}:", "".join(err)[-3000:])
+        raise A.JobFailed(answer.get("error") or "Working out the world stopped with an error. The details are in the app's log.")
+    return answer
+
+
+def stop():
+    """The app is closing: do not leave world_maker.py behind."""
+    A.models.stop_process(_MAKER["proc"], None)
+
+
+def standin(job, d, r, still):
+    """A world without any model: see STANDIN. Takes STANDIN_WAIT seconds, in steps the page can show, and can be stopped."""
+    stages = ("Painting everything round the shot (stand-in)", "Laying the sharp picture back in (stand-in)",
+              "Working out how far away everything is (stand-in)")
+    for stage in stages:
+        job["stage"] = stage
+        until = time.time() + STANDIN_WAIT / len(stages)
+        while time.time() < until:
+            if job.get("cancel"):
+                raise A.JobCancelled()
+            time.sleep(0.1)
+    w, h = A.SHAPES.get(r.get("shape"), A.SHAPES["wide"])["image"]
+    done = subprocess.run([A.FFMPEG, "-y", "-v", "error", "-i", str(still), "-filter_complex",
+                           "[0:v]split[a][c];[a]scale=1024:512,boxblur=30:2[b];[c]scale=256:-2[s];[b][s]overlay=(W-w)/2:(H-h)/2",
+                           "-frames:v", "1", str(d / "around.png")], capture_output=True, text=True)
+    if done.returncode != 0 or not (d / "around.png").is_file():
+        raise A.JobFailed("The stand-in picture could not be made. " + done.stderr[-200:])
+    W, H, most = 256, 128, 1.5
+    near = array.array("H")          # flat ground: near is the sine of how far down it lies, and nothing is above it
+    for j in range(H):
+        near.extend([round(max(0.0, -math.sin((0.5 - (j + 0.5) / H) * math.pi)) / most * 65535)] * W)
+    if sys.byteorder == "big":
+        near.byteswap()
+    (d / "nearness.bin").write_bytes(near.tobytes())
+    return {"film": {"lens": 90.0, "tilt": 0.0, "turn": 0.0, "shape": round(w / h, 4)}, "laid_in": True,
+            "ground": {"size": [W, H], "most": most}}
 
 
 # ---------------------------------------------------------------- who plays whom
@@ -163,14 +710,16 @@ def moment(pid, at):
                      "of": len(shots), "start": round(start, 3), "seconds": round(length, 3),
                      "caption": (shot.get("caption") or "").strip(), "motion": (shot.get("motion") or "").strip(),
                      "picture": f"/media/{pid}/{picture}" if picture and (mdir / picture).is_file() else None}
-        world, fits = world_for(shot.get("text"))
+        shot_view["words"], shot_view["place"] = place_words(p, shot)      # suggestions for making this place into a world
+        own = made_for(pid, shot["id"])
+        world, fits = (own["id"], True) if own else world_for(shot.get("text"))
     else:  # the movie's time could not be matched to its shots: everyone in the movie is brought in
-        cast, shot_view = p.get("cast") or [], None
+        cast, shot_view, own = p.get("cast") or [], None, None
         world, fits = world_for("")
     return {"movie": {"id": pid, "name": p.get("name") or "", "url": f"/movie/{pid}/{movie.name}",
                       "seconds": round(total, 3), "shape": p.get("shape", "wide")},
             "at": round(at, 3), "found": found, "shot": shot_view, "cast": cast_view(p, cast),
-            "world": world, "fits": fits}
+            "world": world, "fits": fits, "made": bool(own)}
 
 
 # ---------------------------------------------------------------- saved plays
@@ -215,7 +764,7 @@ def save_play(handler, b):
     if not all(isinstance(r, dict) and r and all(isinstance(k, str) and number_row(v, steps) for k, v in r.items())
                for r in rows):
         raise ValueError("That play did not arrive whole.")
-    if b.get("world") not in {w["id"] for w in worlds()}:
+    if b.get("world") not in {w["id"] for w in worlds() + made()}:
         raise ValueError("That play is from a world this app does not have.")
     now = time.time()
     b = dict(b, kind="penguin-worlds-play", version=1, saved=round(now, 3))
@@ -268,7 +817,8 @@ def view(query):
     movies = [{"id": pid, "name": name} for pid, name, movie in projects
               if movie and (A.PROJECTS / pid / "exports" / Path(movie).name).is_file()]
     kept = plays()
-    out = {"system": A.models.SYSTEM, "worlds": [{k: w[k] for k in ("id", "name", "about")} for w in worlds()],
+    out = {"system": A.models.SYSTEM, "worlds": [{k: w[k] for k in ("id", "name", "about", "data")} for w in worlds()],
+           "made": made(), "making": making(), "make": making_facts(),
            "plays": kept[:SHOWN], "plays_kept": len(kept), "plays_bytes": sum(x["bytes"] for x in kept),
            "kept_in": str(folder()), "movies": sorted(movies, key=lambda m: m["name"].lower()),
            "moment": None, "moment_error": ""}
@@ -284,8 +834,8 @@ def view(query):
 # ---------------------------------------------------------------- web requests (app.Handler hands them over)
 
 def handle_get(handler, path, query):
-    """GET /worlds (the page), /worlds/state, /worlds/<a file of the page>, /worlds/plays/<a saved play>.
-    True when answered."""
+    """GET /worlds (the page), /worlds/state, /worlds/<a file of the page>, /worlds/plays/<a saved play>,
+    /worlds/sets/<a made world>/<a file of it>. True when answered."""
     if path in ("/worlds", "/worlds/"):
         handler.send_file(HERE / "worlds.html")
     elif path == "/worlds/state":
@@ -294,6 +844,8 @@ def handle_get(handler, path, query):
         handler.send_file(HERE / "vendor" / "three.module.min.js")
     elif path.startswith("/worlds/plays/") and PLAY_NAME.match(path[len("/worlds/plays/"):]):
         handler.send_file(folder() / path[len("/worlds/plays/"):])
+    elif path.startswith("/worlds/sets/") and SET_FILE.match(path[len("/worlds/sets/"):]):
+        handler.send_file(sets_folder().joinpath(*path[len("/worlds/sets/"):].split("/")))
     elif path.startswith("/worlds/") and FILE_NAME.match(path[len("/worlds/"):]):
         handler.send_file(FILES / path[len("/worlds/"):])
     else:
@@ -302,7 +854,8 @@ def handle_get(handler, path, query):
 
 
 def handle_post(handler, path, b):
-    """POST /api/worlds/play (keep a play) and /api/worlds/play/<name>/remove."""
+    """POST /api/worlds/play (keep a play) and /api/worlds/play/<name>/remove; /api/worlds/make (make a shot's place into
+    a world), /api/worlds/set/<a made world> (its name, the size of everyone in it), .../again and .../remove."""
     parts = [x for x in path.split("/") if x][2:]
     if not isinstance(b, dict):
         raise ValueError("Unknown request")
@@ -310,4 +863,10 @@ def handle_post(handler, path, b):
         return save_play(handler, b)
     if len(parts) == 3 and parts[0] == "play" and parts[2] == "remove":
         return remove_play(parts[1])
+    if parts == ["make"]:
+        return start_making(b)
+    if 2 <= len(parts) <= 3 and parts[0] == "set" and SET_NAME.match(parts[1]):
+        act = {2: change_set, 3: {"again": make_again, "remove": remove_set}.get(parts[-1])}[len(parts)]
+        if act:
+            return act(parts[1], b) if len(parts) == 2 else act(parts[1])
     raise ValueError("Unknown request")

@@ -143,20 +143,41 @@ prompt reader as the usual Wan model. All of it is Apache 2.0.
 is and opens that moment as a place you can move around in. You steer the movie's own characters with W A S D,
 Shift slides or dashes, Space jumps, and the mouse or the arrow keys turn the camera. The number keys, Tab, or
 the buttons under the picture change who you are; the others wait nearby. Nothing is filmed while you play and
-no AI model runs, so it answers at once: the browser draws it, with the three.js that is already in the app, and
-nothing is downloaded. The Worlds link at the top opens the same place without a movie.
+no AI model runs, so it answers at once: the browser draws it, with the three.js that is already in the app. The
+Worlds link at the top opens the same page without a movie, with a list of every world there is.
 
-What you play in is a small 3D copy built in code, not the movie's own pictures. This first version has one
-built world, the black-sky plain of The Great Pour (paint-ribbon grass, a marbled planet low on the horizon,
-dripping globes), and three built characters: a Wellington (one alone, or the huddle of six that follows its
-leader on springs and piles up when it stops), Randall, who waddles and flaps, and a beefcake, which hops,
-slides on its belly, and stands on another one's head when it lands there, so they stack into towers. A movie's
-character is played by the built one it is named or described like. The page says so when the paused shot is set
-somewhere else (it opens on the plain all the same) and when someone in the shot has not been built yet.
+There are two kinds of places. The first is built in code: the black-sky plain of The Great Pour (paint-ribbon
+grass, a marbled planet low on the horizon, dripping globes), where the camera follows you. The second is made
+from the movie's own picture. When the paused shot has no world yet, the page offers to make one: drag a line to
+the horizon, say in a few words what lies round the shot, and press **Make this world**. The picture model then
+paints everything round the shot's picture, all the way round, as a job in the app's queue; the app finds where
+in it the shot ended up, lays the sharp picture back in, and works out how far away everything is. The world opens
+on the movie's own picture. The camera stays where the film's camera stood and turns all the way round, and the
+characters walk about in it, behind a stone or a boat and out again. The worlds are kept in
+`storyboard/data/worlds/sets`, about 20 MB each, and can be renamed and removed on the page. If everyone looks too
+big or too small in one, the Size buttons change that.
+
+What to expect of a world made from a picture:
+- It takes 10 to 14 minutes on an M4 with 24 GB, nearly all of it the painting, and nothing else is made in
+  that time. It can be stopped; once the picture is painted, trying again goes on from there.
+- It is made from the shot's still picture, not from the second you paused. Whoever is in that picture stays in
+  it, as part of the place.
+- It was tried on two open places, an empty shore by day and an empty plain at night. A room, or a picture full
+  of characters, has not been tried. Water counts as ground. At night the grass of the movie's picture can be told
+  from the painted grass beside it when the camera turns.
+- It needs the Pictures kit, with the prompt reader that can look at a picture, and two more files from the Models
+  page: the look-around helper (159 MB) and the distance model MoGe 2 (662 MB). Look at their licences first:
+  the trained files of MoGe 2 are for non-commercial use.
+
+Three characters are built so far: a Wellington (one alone, or the huddle of six that follows its leader on
+springs and piles up when it stops), Randall, who waddles and flaps, and a beefcake, which hops, slides on its
+belly, and stands on another one's head when it lands there, so they stack into towers. A movie's character is
+played by the built one it is named or described like, and the page says so when someone in the shot has not
+been built yet.
 
 The page keeps the last minute of play as numbers, 60 times a second: where the camera was and how everyone
 moved. **Save this play** stores that as one file in `storyboard/data/worlds/plays`. Filming a movie clip from a
-saved play, and worlds made by an AI model from a movie's own pictures, are later stages and not built yet.
+saved play is a later stage and not built yet.
 
 ## What you need
 
@@ -230,10 +251,10 @@ Claude Code (git and the Visual C++ runtime are already on those machines). Then
 app on throw-away data and tries what needs no graphics card: the pages, LilyPond, turning a score into an audio
 file in a hidden browser, joining clips with ffmpeg, a picture of your own as a character picture, keeping the PC
 awake, starting the engine (on the processor), the MCP server for AI apps, the Worlds page (its files, which
-shot a paused movie is in, a saved play), downloading a model file from
+shot a paused movie is in, a saved play, a world made by a stand-in that paints nothing), downloading a model file from
 Hugging Face through the Models page, and stopping a download. Last, `Start Storyboard.bat` starts the app.
 
-What is not checked: drawing pictures, filming clips, finishing Fast video, songs, the sounds of the shots,
+What is not checked: drawing pictures, making a world from one, filming clips, finishing Fast video, songs, the sounds of the shots,
 the narrator (Ollama cannot speak on Windows yet), the voice maker (Apple silicon Macs only, so far),
 writing a script, composing music (it needs your Claude sign-in), and how long anything takes.
 
@@ -256,6 +277,7 @@ Measured on a Mac mini (M4, 24 GB), at 832x480 for video:
 | A three-second line in a voice of your own | about 20 seconds |
 | Installing the voice maker (2.2 GB) | about 2 minutes on a fast connection |
 | Joining the movie | seconds |
+| A world to play in, made from a shot's picture | 10 to 14 minutes |
 
 A 30-second movie (six 5-second shots) is about an hour and a half of work for the Mac, which is what Night
 mode is for.
@@ -395,8 +417,9 @@ run code, so do not expose it to a network.
 | `storyboard/scenes.py` | Carrying a scene on from one shot into the next: drops the doubled frame at the join and keeps the light steady. |
 | `storyboard/models.py`, `storyboard/models.html` | The Models section: kits, the downloader, and which file each job uses. |
 | `storyboard/gallery.py`, `storyboard/characters.html` | The Characters section: every character with a picture, from every movie, and copying one into another movie. Stars are kept in `storyboard/data/gallery.json`. |
-| `storyboard/worlds.py`, `storyboard/worlds.html` | The Worlds section: the page, which shot a paused second of a movie is and who is in it, and the saved plays (kept in `storyboard/data/worlds/plays`). |
-| `storyboard/worlds/` | What the Worlds page plays with: `play.js` (the keys, the camera, the 60 steps a second, the record of a play), `world.js` (builds a place from its data), `cast.js` (the built characters and how each one moves), `plain.json` (the plain, as data: ground, sky, floating globes, where everyone starts) and `paint/` (small crops of the author's own paintings, the paint on the characters). |
+| `storyboard/worlds.py`, `storyboard/worlds.html` | The Worlds section: the page, which shot a paused second of a movie is and who is in it, the saved plays (kept in `storyboard/data/worlds/plays`), and the job that makes a world from a shot's picture (kept in `storyboard/data/worlds/sets`). |
+| `storyboard/world_maker.py` | The steps before and after the painting, run with the engine's Python: puts the shot's picture on an all-round canvas, finds it again in the painted one, lays the sharp picture back in, and works out the distances with MoGe 2 (with ComfyUI's code for it, outside ComfyUI). |
+| `storyboard/worlds/` | What the Worlds page plays with: `play.js` (the keys, the camera, the 60 steps a second, the record of a play), `world.js` (builds a place from its data), `set.js` (opens a world made from a picture: how it is drawn, where the ground is and what stands in the way), `cast.js` (the built characters and how each one moves), `plain.json` (the plain, as data: ground, sky, floating globes, where everyone starts) and `paint/` (small crops of the author's own paintings, the paint on the characters). |
 | `storyboard/mcp_server.py`, `storyboard/mcp_check.py` | The MCP server for AI apps (see [Use it from an AI app](#use-it-from-an-ai-app-mcp)), and its check of every tool on a throwaway copy of the app. |
 | `storyboard/comfy_nodes/` | Two small ComfyUI nodes the app installs: one for GGUF prompt readers, one that turns generated audio into sound. |
 | `setup.command`, `Start Storyboard.command` | The installer and the launcher. |
@@ -512,6 +535,11 @@ its own terms:
 - The sounds of each shot (an extra kit): Stable Audio 3 by Stability AI, under the
   [Stability AI Community License](https://stability.ai/community-license): free for personal use, and
   commercial use needs a (free) registration with Stability AI. Powered by Stability AI.
+- Worlds made from a movie's picture (two extra files): the
+  [look-around helper](https://huggingface.co/nomadoor/qwen-image-2.1-360-panorama-outpaint-lora) by nomadoor for
+  Qwen-Image 2.1, under the Qwen Research licence, and [MoGe 2](https://github.com/microsoft/MoGe) by Microsoft for
+  the distances, as packaged for ComfyUI by [Comfy-Org](https://huggingface.co/Comfy-Org/MoGe). Microsoft publishes
+  MoGe's trained files under CC BY-NC-SA 4.0, for non-commercial use; the ComfyUI copy is labelled MIT.
 - The penguin on the Models page and everything in the Worlds section are drawn with
   [three.js](https://threejs.org) (MIT licence), bundled in `storyboard/vendor/`.
 

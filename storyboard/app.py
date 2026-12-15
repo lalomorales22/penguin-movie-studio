@@ -192,7 +192,8 @@ LOCK = threading.RLock()
 S = {
     "settings": {"mode": "now", "night_start": "22:00", "night_end": "07:00", "text_model": ""},
     "jobs": [],
-    "calib": {"image": 1.0, "image_ref": 1.0, "video": 1.0, "video_fast": 1.0, "video_ltx": 1.0, "video_wan14": 1.0, "music": 1.0},
+    "calib": {"image": 1.0, "image_ref": 1.0, "video": 1.0, "video_fast": 1.0, "video_ltx": 1.0, "video_wan14": 1.0, "music": 1.0,
+              "world": 1.0},
 }
 P = {}  # project id -> project
 PROGRESS = {}  # prompt_id -> (step, steps, first_step_time, last_time)
@@ -517,6 +518,8 @@ def job_params(job):
 def calib_key(job):
     if job["kind"] == "play":
         return play.calib_key(job)
+    if job["kind"] == "world":
+        return worlds.calib_key(job)
     if job["kind"] == "image":
         return "image_ref" if job_refs(job) else "image"
     if job["kind"] == "ref":
@@ -564,6 +567,8 @@ def estimate(kind, shape_key, seconds=3, fast=False, refs=0, engine=None):
 def estimate_job(job):
     if job["kind"] == "play":
         return play.estimate_job(job)
+    if job["kind"] == "world":
+        return worlds.estimate_job(job)
     if job["kind"] == "movie":
         return 30
     if job["kind"] == "listen":  # measured on an M4: 32 seconds of song in 27 s; then the script, about 4 s a shot
@@ -1674,6 +1679,8 @@ def job_label(job):
         return "(deleted project)"
     if job["kind"] == "play":
         return play.label(job)
+    if job["kind"] == "world":
+        return worlds.label(job)
     if job["kind"] == "movie":
         return f"Finished movie: {p['name']}"
     if job["kind"] == "listen":
@@ -2124,6 +2131,8 @@ def blocked(job):
         return "The project was deleted."
     if job["kind"] == "play":
         return play.blocked(job)
+    if job["kind"] == "world":
+        return worlds.blocked(job)
     if job["kind"] == "movie":
         if any(j["project"] == p["id"] and j["kind"] in ("image", "video", "music", "sfx", "voice", "listen") and j["status"] in ("waiting", "running")
                for j in S["jobs"]):
@@ -2990,6 +2999,8 @@ def run_job(job):
         return run_listen_job(job)
     if job["kind"] == "play":
         return play.run_turn(job)
+    if job["kind"] == "world":
+        return worlds.run(job)
     why = why_no("video" if job["kind"] == "video" else "picture")
     if why:  # say it in plain words before the engine answers with a list of file names
         raise JobFailed(why)
@@ -3236,13 +3247,14 @@ def job_view(job, now):
         pr = PROGRESS.get(job.get("prompt_id"))
         frac = min(elapsed / est, 0.97) if est else 0
         phase = ("Joining the clips" if job["kind"] == "movie" else job.get("stage") or "Getting ready"
-                 if job["kind"] in ("music", "sfx", "voice") else "Getting the model ready")
+                 if job["kind"] in ("music", "sfx", "voice", "world") else "Getting the model ready")
         part, parts = job.get("part", 1), job.get("parts", 1)
         later = est * (parts - part) / parts  # parts of a long clip that have not started yet
         if pr and pr[1]:
             step, steps, first, last, first_val = pr
             phase = f"Step {step} of {steps}"
-            tail = 30 + video_frames(split_seconds(job_params(job)[0])[part - 1]) * 0.8 if job["kind"] == "video" else 20
+            tail = (30 + video_frames(split_seconds(job_params(job)[0])[part - 1]) * 0.8 if job["kind"] == "video" else
+                    20 + worlds.FINISH_SECONDS if job["kind"] == "world" else 20)
             if step > first_val and last > first:
                 per = (last - first) / (step - first_val)
                 remaining = (steps - step) * per + tail + later
@@ -3250,12 +3262,17 @@ def job_view(job, now):
                 phase = "Finishing up"
                 remaining = max(tail - (now - last), 5) + later
             frac = max(0.02, min(0.99, elapsed / (elapsed + remaining)))
+        elif job.get("painted_at"):      # a world whose picture is painted: the long part is behind it
+            remaining = max(worlds.FINISH_SECONDS - (now - job["painted_at"]), 10)
+            frac = min(0.99, elapsed / (elapsed + remaining))
         if parts > 1:
             phase = f"Part {part} of {parts}: {phase[0].lower()}{phase[1:]}"
         v["phase"], v["progress"], v["remaining"] = phase, round(frac, 3), round(remaining)
     b = blocked(job) if job["status"] == "waiting" else None
     if b == "wait":
         v["note"] = "Waits for an earlier job"
+    if job["kind"] == "world":   # a click on it in the queue opens the world, not the project
+        v["link"] = worlds.link(job)
     return v
 
 
@@ -4381,6 +4398,7 @@ def main():
     finally:
         models.shutdown()  # stop any download in progress (it resumes next time)
         voices.rest()      # and the voice maker, if it is up
+        worlds.stop()      # and the program that finishes a world
         for key in ("awake_proc", "comfy_proc", "ollama_proc"):
             models.stop_process(RUNTIME.get(key), None)
 

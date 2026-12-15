@@ -14,7 +14,9 @@ that movie and a .srt file is written beside it; a scene is carried on from a cl
 the frame it starts from, and the finishing of a continued clip: first frame dropped, light kept steady); Take
 over (the play page, a move made from a paused frame by the stand-in, its path saved as one movie); Worlds (the
 page, its files and its link in every top bar, which shot a paused second of a movie is and who is in it, also
-for a film put together outside the app, and a play kept, read back and removed); a
+for a film put together outside the app, and a play kept, read back and removed; a shot's place made into a world by
+the stand-in through the app's queue, opened from the movie, renamed and removed; and the maker's search for the shot's
+picture in a painted one, with the engine's numpy and scipy); a
 picture of your own becomes a character picture; a line of your own (a sound file) is heard in the movie; a voice
 is made from a recording, and not without a yes; without the voice maker the page says so plainly; the MCP server
 for AI apps passes its self-test and answers its read-only tools about the test movie; the Models page reads this
@@ -259,6 +261,7 @@ def main():
     env = dict(os.environ, STORYBOARD_DATA=str(data), STORYBOARD_PORT=str(port), STORYBOARD_NO_BROWSER="1",
                MUSIC_NO_FETCH="1", PYTHONUTF8="1",
                STORYBOARD_PLAY_STANDIN="1", STORYBOARD_PLAY_STANDIN_SECONDS="1",   # Take over: no clip can be filmed here
+               STORYBOARD_WORLD_STANDIN="1", STORYBOARD_WORLD_STANDIN_SECONDS="1.5",   # Worlds: no picture can be painted
                STORYBOARD_VOICE_ENGINE=str(data / "no-voice-maker"))   # as on a computer without the voice maker
     if ENGINE:  # the app starts an engine of its own, on the processor: enough to see that it starts
         env.update(COMFY_URL=f"http://127.0.0.1:{free_port()}", COMFY_EXTRA_ARGS="--cpu")
@@ -498,7 +501,7 @@ def main():
                 assert b'<a href="/worlds"' in web.get(path, raw=True)[0], f"no Worlds link in the top bar of {path}"
             assert b"/worlds?movie=" in web.get("/", raw=True)[0], "no Play it live button on the Movies page"
             for path, want in (("/worlds/play.js", "javascript"), ("/worlds/world.js", "javascript"),
-                               ("/worlds/cast.js", "javascript"), ("/worlds/plain.json", "json"),
+                               ("/worlds/cast.js", "javascript"), ("/worlds/set.js", "javascript"), ("/worlds/plain.json", "json"),
                                ("/worlds/vendor/three.module.min.js", "javascript")):
                 got, kind = web.get(path, raw=True)
                 assert want in kind and len(got) > 500, f"{path} came as {kind!r}, {len(got)} bytes"
@@ -569,6 +572,86 @@ def main():
             return (f"the page, {len(paint)} paint files and the link on 7 pages; the kit film's second 1.5 is shot 2 with "
                     f"{' and '.join(c['name'] for c in paused(film, 1.5)['cast'])}; the joined movie's shot was found by "
                     f"{joined['found'] or 'nothing (everyone is brought in)'}; a play kept as {kept['name']} and removed")
+
+        @check("Worlds: a shot's place is made into a world by the stand-in, opened from the movie, changed and removed")
+        def _():
+            # The stand-in paints nothing: a blurred copy of the shot's picture over flat ground. The rest is the real
+            # thing: the job in the app's queue, stopping it and going on, the world's files and the page's lists.
+            shot = web.project(pid)["shots"][0]["id"]
+            ask = {"project": pid, "shot": shot, "horizon": 0.5, "name": "Test card", "words": "a flat plain"}
+            for wrong, why in ((dict(ask, shot="nope"), "a shot that is not there"), (dict(ask, horizon=None), "no horizon"),
+                               (dict(ask, horizon=1.2), "a horizon outside the picture")):
+                try:
+                    web.post("/api/worlds/make", wrong)
+                except RuntimeError:
+                    continue
+                raise AssertionError(f"a world with {why} was taken on")
+
+            def wait(name, want, sec=60):
+                deadline = time.time() + sec
+                while time.time() < deadline:
+                    st = web.get("/worlds/state")
+                    if any(w["id"] == name for w in st["made"]):
+                        assert want == "made", f"the world was finished, not {want}"
+                        return next(w for w in st["made"] if w["id"] == name)
+                    way = next((w for w in st["making"] if w["id"] == name), None)
+                    assert way, "the world is in neither list: " + str(st["making"])
+                    if way["status"] == want:
+                        return way
+                    assert way["status"] in ("waiting", "running"), f"the job {way['status']}: {way['error']}"
+                    time.sleep(0.1)
+                raise AssertionError(f"not {want} after {sec} seconds")
+            name = web.post("/api/worlds/make", ask)["set"]
+            web.post(f"/api/job/{wait(name, 'running')['job']}/cancel", {})
+            wait(name, "cancelled")
+            web.post(f"/api/worlds/set/{name}/again")
+            assert wait(name, "made")["name"] == "Test card", "it has another name"
+            m = web.get(f"/worlds/state?movie={pid}&at=0.5")["moment"]
+            assert m["world"] == name and m["fits"] is True, "the paused shot does not open its own world: " + str(m)[:300]
+            world = json.loads(web.get(f"/worlds/sets/{name}/world.json", raw=True)[0])
+            w, h = world["ground"]["size"]
+            near = web.get(f"/worlds/sets/{name}/{world['ground']['nearness']}", raw=True)[0]
+            assert len(near) == w * h * 2 and near[:2] == b"\0\0" and near[-2:] != b"\0\0", "the distances are not a sky over a ground"
+            for key in ("around", "picture"):
+                got, kind = web.get(f"/worlds/sets/{name}/{world['ground' if key == 'around' else 'film'][key]}", raw=True)
+                assert kind == "image/png" and got[:4] == b"\x89PNG", f"its {key} came as {kind!r}"
+            web.post(f"/api/worlds/set/{name}", {"name": "Another name", "eye": 2})
+            world = json.loads(web.get(f"/worlds/sets/{name}/world.json", raw=True)[0])
+            assert (world["name"], world["ground"]["eye"]) == ("Another name", 2), str(world)[:300]
+            again = web.post("/api/worlds/make", dict(ask, name="Another name"))["set"]
+            assert wait(again, "made")["name"] == "Another name 2", "two worlds of one shot have the same name"
+            for n in (again, name):
+                web.post(f"/api/worlds/set/{n}/remove")
+            st = web.get("/worlds/state")
+            assert not st["made"] and not st["making"], "a removed world is still listed"
+            assert not list((data / "worlds" / "sets").iterdir()), "a removed world's folder is still there"
+            return f"made as {name} ({w} x {h} distances), stopped and carried on, opened from second 0.5, renamed, made twice, removed"
+
+        @check("Worlds: the maker finds a shot's picture again in a painted one and lays it back in")
+        def _():
+            # A made-up place, all the way round; a picture of it taken by a camera that is known; and the same place
+            # painted a little larger and further to the right than it was asked for, as the picture model does.
+            import numpy as np
+            import world_maker as maker
+            from PIL import Image
+            from scipy.ndimage import gaussian_filter, map_coordinates
+            rng, (W, H), (w, h) = np.random.default_rng(1717), (2048, 1024), (1344, 768)
+            place = np.stack([sum(gaussian_filter(rng.standard_normal((H, W)), k, mode=("nearest", "wrap")) * k for k in (3, 9, 27))
+                              for _ in range(3)], -1)
+            place = np.clip(128 + place * 110, 0, 255).astype(np.float32)
+            v, u = np.mgrid[0:h, 0:w].astype(float)
+            x, y = maker.to_around(u, v, w, h, W, H, 94.0, 3.0, 6.0)
+            still = Image.fromarray(np.stack([map_coordinates(place[..., c], [y, x % W], order=1) for c in range(3)], -1).astype(np.uint8))
+            lens = maker.lens_for(w, h)
+            tilt = maker.tilt_for(0.5 + np.tan(np.radians(3.0)) * (w / 2) / np.tan(np.radians(47.0)) / h, w, h, lens)
+            canvas, share = maker.place(still, W, lens, tilt)
+            found = maker.find_shot(still, canvas, Image.fromarray(place.astype(np.uint8)), lens, tilt)
+            assert found, "nothing was found"
+            off = max(abs(found["lens"] - 94), abs(found["tilt"] - 3), abs(found["turn"] - 6))
+            assert off < 0.3 and found["left_over"] <= maker.FIT_DEGREES, f"found at the wrong place: {found}"
+            laid = np.asarray(maker.lay_in(still, Image.fromarray(place.astype(np.uint8)), W, found["lens"], found["tilt"], found["turn"]))
+            assert laid.shape == (H, W, 3) and np.abs(laid.astype(float) - place).mean() < 4, "the picture was not laid in where it belongs"
+            return f"a picture that covers {share * 100:.1f}% of the place, found to {off:.2f} degrees and laid back in"
 
         if VOICE:
             @check("the narrator reads two lines aloud and they are laid over the movie")
