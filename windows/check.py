@@ -627,31 +627,56 @@ def main():
             assert not list((data / "worlds" / "sets").iterdir()), "a removed world's folder is still there"
             return f"made as {name} ({w} x {h} distances), stopped and carried on, opened from second 0.5, renamed, made twice, removed"
 
+        @check("Worlds: the words the page suggests say what lies round a shot, not what stands in it")
+        def _():
+            import worlds
+            for text, want in (
+                    ("on a plain of grass under a black sky, the huge planet tipped over on its side far away; a wave of paint rolling "
+                     "across the plain toward us", "on a plain of grass under a black sky"),
+                    ("A wide shot of a sunlit room with tall windows: three pianos stand side by side; a wall calendar", "a sunlit room"),
+                    ("on a new shore: a beach of round pebbles, a pale sky of pink, lilac and mint with two small moons; boats drifting in, "
+                     "Pip on the sand", "on a new shore, a beach of round pebbles, a pale sky of pink, lilac and mint"),
+                    ("a red kite and two dogs, the camera close", "")):
+                got = worlds.lies_round(text, ["Pip"])
+                assert got == want, f"from {text[:40]!r}... came {got!r}, not {want!r}"
+            return "the ground, the sky and the room stay; the planet, the pianos, the boats and the moons go"
+
         @check("Worlds: the maker finds a shot's picture again in a painted one and lays it back in")
         def _():
-            # A made-up place, all the way round; a picture of it taken by a camera that is known; and the same place
-            # painted a little larger and further to the right than it was asked for, as the picture model does.
+            # A made-up, colourful place, all the way round; a picture of it taken by a camera that is known; and the same
+            # place painted in other brush strokes, a little larger and further to the right than it was asked for, as the
+            # picture model does.
             import numpy as np
             import world_maker as maker
             from PIL import Image
             from scipy.ndimage import gaussian_filter, map_coordinates
             rng, (W, H), (w, h) = np.random.default_rng(1717), (2048, 1024), (1344, 768)
-            place = np.stack([sum(gaussian_filter(rng.standard_normal((H, W)), k, mode=("nearest", "wrap")) * k for k in (3, 9, 27))
-                              for _ in range(3)], -1)
-            place = np.clip(128 + place * 110, 0, 255).astype(np.float32)
+
+            def made_up(wide):
+                p = np.stack([sum(gaussian_filter(rng.standard_normal((wide // 2, wide)), k, mode=("nearest", "wrap")) * k
+                                  for k in (3, 9, 27)) for _ in range(3)], -1)
+                return np.clip(128 + p * 190, 0, 255).astype(np.float32)
+
+            place = made_up(W)
+            strokes = gaussian_filter(rng.standard_normal((H, W)), 1.5, mode=("nearest", "wrap"))
+            painted = Image.fromarray(np.clip(place + (strokes * 11 / np.abs(strokes).mean())[..., None], 0, 255).astype(np.uint8))
             v, u = np.mgrid[0:h, 0:w].astype(float)
             x, y = maker.to_around(u, v, w, h, W, H, 94.0, 3.0, 6.0)
             still = Image.fromarray(np.stack([map_coordinates(place[..., c], [y, x % W], order=1) for c in range(3)], -1).astype(np.uint8))
             lens = maker.lens_for(w, h)
             tilt = maker.tilt_for(0.5 + np.tan(np.radians(3.0)) * (w / 2) / np.tan(np.radians(47.0)) / h, w, h, lens)
             canvas, share = maker.place(still, W, lens, tilt)
-            found = maker.find_shot(still, canvas, Image.fromarray(place.astype(np.uint8)), lens, tilt)
+            found = maker.find_shot(still, canvas, painted, lens, tilt)
             assert found, "nothing was found"
             off = max(abs(found["lens"] - 94), abs(found["tilt"] - 3), abs(found["turn"] - 6))
-            assert off < 0.3 and found["left_over"] <= maker.FIT_DEGREES, f"found at the wrong place: {found}"
-            laid = np.asarray(maker.lay_in(still, Image.fromarray(place.astype(np.uint8)), W, found["lens"], found["tilt"], found["turn"]))
-            assert laid.shape == (H, W, 3) and np.abs(laid.astype(float) - place).mean() < 4, "the picture was not laid in where it belongs"
-            return f"a picture that covers {share * 100:.1f}% of the place, found to {off:.2f} degrees and laid back in"
+            assert off < 0.3 and maker.is_there(found), f"found at the wrong place, or not believed: {found}"
+            laid = np.asarray(maker.lay_in(still, painted, W, found["lens"], found["tilt"], found["turn"])).astype(float)
+            assert laid.shape == (H, W, 3), "the world's picture has the wrong size"
+            x, y = np.rint(x).astype(int)[60:-60:20, 60:-60:20], np.rint(y).astype(int)[60:-60:20, 60:-60:20]
+            assert np.abs(laid[y, x % W] - place[y, x % W]).mean() < 4, "the picture was not laid in where it belongs"
+            other = maker.fit(maker.place(still, 1024, lens, tilt)[0], Image.fromarray(made_up(1024).astype(np.uint8)), w, h, lens, tilt)
+            assert not maker.is_there(other), f"found in a picture of another place: {other}"
+            return f"a picture that covers {share * 100:.1f}% of the place, found to {off:.2f} degrees and laid back in; not found elsewhere"
 
         if VOICE:
             @check("the narrator reads two lines aloud and they are laid over the movie")

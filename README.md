@@ -162,9 +162,10 @@ What to expect of a world made from a picture:
   that time. It can be stopped; once the picture is painted, trying again goes on from there.
 - It is made from the shot's still picture, not from the second you paused. Whoever is in that picture stays in
   it, as part of the place.
-- It was tried on two open places, an empty shore by day and an empty plain at night. A room, or a picture full
-  of characters, has not been tried. Water counts as ground. At night the grass of the movie's picture can be told
-  from the painted grass beside it when the camera turns.
+- It was tried on three open places: an empty shore by day, an empty plain at night, and that plain with a planet
+  pouring out paint. A room, or a picture full of characters, has not been tried. Water counts as ground. The
+  movie's picture is sharper than what is painted round it, so its edge can be told when the camera turns, most of
+  all in grass.
 - It needs the Pictures kit, with the prompt reader that can look at a picture, and two more files from the Models
   page: the look-around helper (159 MB) and the distance model MoGe 2 (662 MB). Look at their licences first:
   the trained files of MoGe 2 are for non-commercial use.

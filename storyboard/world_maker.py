@@ -38,7 +38,10 @@ GREEN = (0, 255, 0)
 SMALL = 2048           # width of the painted picture, and of the one the distances are worked out from
 LARGE = (5632, 8192)   # widths for the world's own picture: the first that keeps the shot's picture as sharp as it is
 FIT_DEGREES = 0.5      # the shot's picture is laid back in only when its bits sit this near to where a camera puts them
-FIT_ALIKE = 9.0        # and look this much alike (of 255)
+FIT_ALIKE = 0.4        # and differ there by at most this share of their own contrast: three shots did by 0.16 to 0.27 in
+                       # the seven paintings made of them, and by 0.51 to 0.88 in paintings of another shot. (Counted in
+                       # plain brightness, a colourful picture that is found to the dot differs about as much as a pale
+                       # one that is not there at all.)
 DEPTH_MODEL = "moge_2_vitl_normal_fp16.safetensors"
 
 
@@ -141,8 +144,8 @@ def place(still, width, lens, tilt, turn=0.0):
 # bit of the shot went, and find the camera that puts them all there.
 
 def block_moves(canvas, painted, block=48, search=40):
-    """For every bit of the shot on the canvas: x, y (its middle), dx, dy (where the painted picture has it), and how
-    much the two differ there."""
+    """For every bit of the shot on the canvas: x, y (its middle), dx, dy (where the painted picture has it), how much
+    the two differ there, and the bit's own contrast (both the mean distance in brightness, of 255)."""
     can = np.asarray(canvas).astype(np.float32)
     pan = np.asarray(painted).astype(np.float32)
     inside = ~((can[..., 0] < 8) & (can[..., 1] > 247) & (can[..., 2] < 8))
@@ -178,7 +181,7 @@ def block_moves(canvas, painted, block=48, search=40):
                     e = err(b0, by, bx, dy, dx)
                     if e is not None and e < best[0]:
                         best = (e, dx, dy)
-            rows.append((bx + block / 2, by + block / 2, best[1], best[2], best[0]))
+            rows.append((bx + block / 2, by + block / 2, best[1], best[2], best[0], float(np.abs(b0).mean())))
     return np.array(rows)
 
 
@@ -207,6 +210,7 @@ def fit(canvas, painted, iw, ih, lens, tilt, turn=0.0, search=40):
     x, y = to_around(u, v, iw, ih, W, H, *s.x)
     return {"lens": round(float(s.x[0]), 3), "tilt": round(float(s.x[1]), 3), "turn": round(float(s.x[2]), 3),
             "bits": int(len(g)), "searched": search, "differ": round(float(np.median(g[:, 4])), 1),
+            "unlike": round(float(np.median(g[:, 4] / g[:, 5])), 2),             # 0: the same, 1: nothing in common
             "left_over": round(float(np.median(np.hypot(x - qx, y - qy))) / (W / 360), 2)}
 
 
@@ -226,6 +230,11 @@ def find_shot(still, canvas, painted, lens, tilt, rounds=4):
         if moved < 0.05:
             break
     return rep
+
+
+def is_there(found):
+    """Whether what find_shot() found is the shot, and not just the likeliest spot in a picture of something else."""
+    return bool(found) and found["left_over"] <= FIT_DEGREES and found["unlike"] <= FIT_ALIKE
 
 
 # ---------------------------------------------------------------- the join at the back
@@ -465,7 +474,7 @@ def finish(job):
     lens = lens_for(w, h)
     tilt = tilt_for(float(job["horizon"]), w, h, lens)
     found = find_shot(still, green, painted, lens, tilt)
-    good = bool(found) and found["left_over"] <= FIT_DEGREES and found["differ"] <= FIT_ALIKE
+    good = is_there(found)
     cam = [found[k] for k in ("lens", "tilt", "turn")] if good else [lens, tilt, 0.0]
     lap("find")
     tell(stage="Closing the picture at the back")

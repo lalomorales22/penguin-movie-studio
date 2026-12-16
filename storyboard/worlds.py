@@ -213,6 +213,23 @@ def one_line(text, most):
 _SOMEONE = re.compile(r"\b(creatures?|characters?|penguins?|animals?|people|persons?|m[ae]n|wom[ae]n|boys?|girls?|child(?:ren)?|"
                       r"crowds?|herd|nobody|no one|he|she|his|her|close-ups?|closeups?|camera|lens|frame|picture|film still|"
                       r"photorealistic|35mm)\b", re.I)
+# What can lie all the way round a shot: the land, the water, the sky, the street, the room. Whatever else a description
+# names (a planet, a boat, three pianos) stands in the shot's picture already, and the picture model, told of it, may
+# paint it a second time somewhere beside it.
+_ROUND = re.compile(
+    r"\b(?:plains?|grass|grassland|fields?|meadows?|lawn|park|gardens?|hills?|hillside|slopes?|mountains?|valley|canyon|desert|dunes?|"
+    r"beach|shores?|coast|coastline|cliffs?|island|sea|ocean|lake|river|bay|harbou?r|swamp|forests?|woods?|woodland|jungle|trees|snow|"
+    r"ice|sand|pebbles|rocks|ground|sky|skies|horizon|clouds|stars|fog|mist|streets?|road|highway|alley|city|town|village|square|"
+    r"plaza|market|skyline|rooftops|houses|buildings|towers|courtyard|yard|docks?|pier|station|warehouse|factory|farm|ruins|room|"
+    r"bedroom|boardroom|kitchen|office|study|hall|hallway|corridor|lobby|library|cabin|cave|tunnel|basement|attic|garage|workshop|"
+    r"studio|shop|store|bar|cafe|diner|restaurant|church|temple|classroom|laboratory|lab|theat(?:er|re)|stage|arena|walls?|backdrop)\b", re.I)
+_OPENS = re.compile(r"^(?:(?:late |early )?(?:at|by) (?:night|dawn|dusk|sunset|sunrise|noon|midnight)\s+)?"
+                    r"(?:(?:on|in|at|inside|above|under|over|by|near|across|along|through|outside|between)\s+)?", re.I)
+_SHOT_OF = re.compile(r"^(?:an? |the )?(?:[\w-]+ ){0,3}shot (?:at \w+ )?(?:of|shows|showing|inside) ", re.I)
+_THING_ENDS = re.compile(r"\s(?:of|with|where|which|that|in|into|on|at|to|from|up|down|under|over|above|below|behind|beside|near|"
+                         r"across|along|against|among|through|around|between|as|while|and|far)\s")
+_NOT_ROUND = re.compile(r"^(?:no|its|his|her|their|\w+ing (?:a|an|the|its))\s|\b(?:is|are|was|were|has|have|except)\b|\bwall of (?!windows)|"
+                        r"^(?:only |just )?the (?:sky|ground|floor|grass)$", re.I)
 _SMALL_WORDS = {"a", "an", "the", "of", "in", "on", "at", "by", "to", "for", "from", "with", "and", "or", "under", "over",
                 "made", "beside", "where", "its"}
 
@@ -228,24 +245,33 @@ def shared_start(text, others):
     return cut + 2 if cut > 0 else 0
 
 
+def lies_round(text, names=()):
+    """The pieces of a shot's description that say what kind of place it is in, and nothing that stands in it."""
+    kept = []
+    text = re.sub(r"(\w), (?=(?:[a-z]+, )*[a-z]+ and [a-z]+)", "\\1\0 ", text)         # "pink, lilac and mint" stays together
+    for piece in re.split(r"[;:.,]\s+", text):
+        piece = _SHOT_OF.sub("", re.sub(r"^(?:and|but|then) ", "", piece.replace("\0", ",").strip(" ;:.,")))
+        piece = re.sub(r"^behind (?:it|them|him|her|us) | behind (?:it|them|him|her|us)$", "", piece, flags=re.I)
+        piece = re.split(r"\s(?:with|where|which|that|while|as|is|are|and (?=(?:an?|the|one|two|three|no)\s))\s?", piece)[0]
+        thing = _THING_ENDS.split(_OPENS.sub("", piece) + " ")[0].strip()      # "a pitch-black sky" of "... sky where the planet hangs"
+        found = list(_ROUND.finditer(thing))
+        after = thing[found[-1].end():].strip() if found else ""
+        if not found or _NOT_ROUND.search(piece) or (after and not re.match(r"[a-z]+(?:ed|ing)\b", after)):   # (a wall calendar is no wall)
+            continue
+        piece = re.sub(r"\s(?:filled|covered|lined|lit|seen)$", "", piece)
+        if not _SOMEONE.search(piece) and not any(re.search(r"\b" + re.escape(n) + r"\b", piece, re.I) for n in names) and piece not in kept:
+            kept.append(piece)
+    return one_line(", ".join(kept), 400)
+
+
 def place_words(p, shot):
-    """(words for what lies round a shot, a name for the place): a first suggestion, for the person to change. The
-    shot's description, without the look all shots share, whoever is in it and how it is filmed."""
+    """(words for what lies round a shot, a name for the place): a first suggestion, for the person to change. From the
+    shot's description, without the look that all the movie's shots share."""
     text = " ".join((shot.get("text") or "").split())
     others = [" ".join((s.get("text") or "").split()) for s in p.get("shots") or [] if s.get("id") != shot.get("id")]
     text = text[shared_start(text, [o for o in others if o]):]
-    names = [w for c in p.get("cast") or [] for w in [(c.get("name") or "").strip()] if w]
-    parts = []
-    for part in re.split(r"(?<=[.;])\s+", text):
-        low = part.lower()
-        if part and not _SOMEONE.search(part) and not any(re.search(r"\b" + re.escape(n.lower()), low) for n in names):
-            parts.append(part.strip(" ;.,"))
-    words = re.sub(r"\b(?:softly |slightly |all )?(?:out of focus|blurred),? ?", "", "; ".join(parts))
-    words = one_line(re.sub(r"^behind (?:it|them|him|her|us),? ", "", words, flags=re.I), 900)
-    first = re.split(r"[:;,.]", words)[0].strip()
-    first = re.sub(r"^(?:at (?:night|dawn|dusk|sunset|sunrise|noon|midnight)\s+)?(?:on|in|at|inside|above|under|over|by|near)\s+",
-                   "", first, flags=re.I)
-    said = first.split()
+    words = lies_round(text, [w for c in p.get("cast") or [] for w in [(c.get("name") or "").strip()] if w])
+    said = _OPENS.sub("", words.split(",")[0]).split()
     name, small = said[:6], [w.lower() in _SMALL_WORDS for w in said]
     if len(said) > 6 and not small[6] and any(small[2:6]):      # cut in the middle of something: end before it began
         name = name[:max(i for i in range(2, 6) if small[i])]
