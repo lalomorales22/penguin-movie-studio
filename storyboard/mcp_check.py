@@ -117,13 +117,15 @@ class StandIn:
 class Comfy(StandIn):
     """Answers like ComfyUI. A prompt is "made" in a moment: ffmpeg draws a test pattern of the size the graph asks
     for into the engine folder's output folder, where the app looks for it. /test/others pretends a film kit is
-    filming (work of another client in the queue) or has just finished a clip (in the history)."""
+    filming (work of another client in the queue; a prompt sent then waits behind it until it is taken out) or has just
+    finished a clip (in the history). While `slow` is set, a prompt is being made until it is stopped."""
 
     def __init__(self, folder):
         self.folder = folder
         self.lock = threading.Lock()
-        self.history, self.running = {}, []
+        self.history, self.running, self.waiting = {}, [], []
         self.others_running, self.others_ended_ago = 0, None
+        self.slow = False
         self.clients = []
         self.number = 0
         super().__init__()
@@ -136,7 +138,7 @@ class Comfy(StandIn):
         if path == "/queue":
             with self.lock:
                 others = [[0, f"other-{k}", {}, {"client_id": OTHER_CLIENT}, []] for k in range(self.others_running)]
-                return {"queue_running": others + list(self.running), "queue_pending": []}
+                return {"queue_running": others + list(self.running), "queue_pending": list(self.waiting)}
         if path == "/history":
             with self.lock:
                 items = list(self.history.items())[-int((q.get("max_items") or ["8"])[0]):]
@@ -163,15 +165,26 @@ class Comfy(StandIn):
             with self.lock:
                 self.number += 1
                 self.clients.append(client)
-                self.running.append([self.number, pid, {}, {"client_id": client}, []])
-            threading.Timer(0.3, self.make, (pid, graph, client, self.number)).start()
+                (self.waiting if self.others_running else self.running).append(
+                    [self.number, pid, {}, {"client_id": client}, []])
+            if not (self.others_running or self.slow):
+                threading.Timer(0.3, self.make, (pid, graph, client, self.number)).start()
             return {"prompt_id": pid, "number": self.number, "node_errors": {}}
         if path == "/test/others":
             with self.lock:
                 self.others_running = int(body.get("running") or 0)
                 self.others_ended_ago = body.get("ended_ago")
             return {"ok": True}
-        return {}   # /free, /interrupt, /queue (delete)
+        if path == "/queue":   # takes out what waits, never what is being made
+            with self.lock:
+                self.waiting = [x for x in self.waiting if x[1] not in (body.get("delete") or [])]
+        if path == "/interrupt":   # stops the prompt it names, if that one is being made; naming none, whatever is
+            with self.lock:
+                named = body.get("prompt_id")
+                self.running = [x for x in self.running if named and x[1] != named]
+                if not named:
+                    self.others_running = 0
+        return {}   # (and /free)
 
     def make(self, pid, graph, client, number):
         stamp = int(time.time() * 1000)
@@ -881,6 +894,34 @@ def run(mcp, comfy, ollama, app_state, wait_state, server_env, files, data, tmp,
             ok(tool("manage_queue", action="cancel_movie", movie=S["a"])) if S.get("a") and app_state()["jobs"] else None
             quiet_engine()
     check("while ComfyUI runs work that is not the app's own, the queue is not started (whatever the user says)", others_running)
+
+    def stop_only_ours():
+        def stop_one(there, where):
+            queue_one()
+            # the way the app's own page starts the queue: only the MCP server refuses to while others are at work
+            start = urllib.request.Request(server_env["STORYBOARD_URL"] + "/api/settings", data=b'{"mode": "now"}',
+                                           headers={"Content-Type": "application/json", "X-Storyboard": "1"})
+            OPENER.open(start, timeout=10).close()
+            st = wait_state(lambda st: there() and any(j["status"] == "running" for j in st["jobs"]), f"a job {where}")
+            job = next(j["id"] for j in st["jobs"] if j["status"] == "running")
+            ok(tool("manage_queue", action="cancel", job=job))
+            wait_state(lambda st: any(j["id"] == job and j["status"] == "cancelled" for j in st["jobs"]), "that it was stopped")
+            ok(tool("set_queue_mode", mode="paused"))
+            must(not there(), f"the stopped job is still {where}")
+        try:
+            comfy.post("/test/others", {"running": 1, "ended_ago": None})
+            stop_one(lambda: comfy.waiting, "waiting in ComfyUI's queue")
+            must(comfy.others_running == 1, "the work of others was stopped with it")
+            comfy.post("/test/others", {"running": 0, "ended_ago": None})
+            comfy.slow = True
+            stop_one(lambda: comfy.running, "being made")
+            return "one waiting behind the work of others, one being made"
+        finally:
+            comfy.slow = False
+            ok(tool("set_queue_mode", mode="paused"))
+            tool("manage_queue", action="cancel_movie", movie=S["a"])   # what is left when a step failed; else it finds nothing
+            quiet_engine()
+    check("stopping a job of the app stops only that job: the work of others in ComfyUI goes on", stop_only_ours)
 
     def others_lately():
         comfy.post("/test/others", {"running": 0, "ended_ago": 120})

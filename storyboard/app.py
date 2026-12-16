@@ -2382,11 +2382,13 @@ def wait_for(job, prompt_id):
     while True:
         time.sleep(2)
         if job.get("cancel"):
-            try:
-                comfy_post("/interrupt", {})
-                comfy_post("/queue", {"delete": [prompt_id]})
-            except Exception:
-                pass
+            # First out of ComfyUI's queue, so that it cannot start between the two calls; then stopped, if it is the
+            # one being made. Without its number ComfyUI stops whatever it is making, also another program's picture.
+            for path, what in (("/queue", {"delete": [prompt_id]}), ("/interrupt", {"prompt_id": prompt_id})):
+                try:
+                    comfy_post(path, what)
+                except Exception:
+                    pass
             raise JobCancelled()
         try:
             h = comfy_get(f"/history/{prompt_id}")
