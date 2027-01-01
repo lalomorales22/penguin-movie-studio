@@ -664,10 +664,23 @@ def wan14_missing():
     return missing
 
 
+def ltx_file():
+    """The LTX 2.5 file that films: the chosen video model when it is one, else the first LTX 2.5 file here ("" when
+    there is none). A UGC short films with LTX whatever video model is chosen (app.engine_for)."""
+    chosen = slot("video_model")
+    d = COMFY_MODELS / "diffusion_models"
+    if is_ltx(chosen) and (d / chosen).is_file():
+        return chosen
+    try:
+        return next((f.name for f in sorted(d.iterdir()) if is_ltx(f.name) and f.is_file()), "")
+    except OSError:
+        return ""
+
+
 def ltx_missing():
     """What LTX 2.5 still needs here besides the model itself, as names for the person. [] when it can film."""
     missing = [name for folder, name in LTX_PARTS if not (COMFY_MODELS / folder / name).is_file()]
-    if slot("video_model").lower().endswith(".gguf") and not (COMFY_DIR / "custom_nodes" / "ComfyUI-GGUF").is_dir():
+    if ltx_file().lower().endswith(".gguf") and not (COMFY_DIR / "custom_nodes" / "ComfyUI-GGUF").is_dir():
         missing.append("the ComfyUI-GGUF add-on")
     return missing
 

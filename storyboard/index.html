@@ -191,7 +191,7 @@
 <body>
 <header class="appbar">
     <h1 id="home"><i></i>Penguin's Storyboard</h1>
-    <nav class="appnav" aria-label="Sections"><a href="/" class="on">Movies</a><a href="/characters">Characters</a><a href="/music/">Music</a><a href="/models">Models</a><a href="/worlds">Worlds</a></nav>
+    <nav class="appnav" aria-label="Sections"><a href="/" class="on">Movies</a><a href="/characters">Characters</a><a href="/ugc">UGC</a><a href="/music/">Music</a><a href="/models">Models</a><a href="/worlds">Worlds</a></nav>
     <div class="mode">
       <span class="dim">The queue:</span>
       <div class="seg">
@@ -422,7 +422,7 @@ function renderHome() {
     if (r && r.id) { draft.idea = ''; go('project', r.id); }
   };
   const noWriter = !(ST.text_models || []).length;
-  const cards = ST.projects.slice().sort((a, b) => b.created - a.created).map(p => {
+  const cards = ST.projects.filter(p => !p.ugc).sort((a, b) => b.created - a.created).map(p => {
     const first = p.shots.find(s => s.image);
     const thumb = h('div', { class: 'thumb' }, first ? null : p.writing ? 'Writing the script…' : 'No pictures yet');
     if (first) thumb.style.backgroundImage = `url("/media/${p.id}/${first.image}")`;
