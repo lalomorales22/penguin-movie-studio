@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>UGC · Penguin's Storyboard</title>
+<style>
+  :root {
+    --yellow: #ffd21e; --orange: #ff9d00; --ink: #1f2937; --dim: #6b7280; --line: #e5e7eb;
+    --sky: #fff4c2; --good: #0e9f6e; --bad: #e02424;
+    --hand: "Chalkboard SE", "Marker Felt", "Comic Sans MS", ui-rounded, sans-serif;
+    --round: ui-rounded, "SF Pro Rounded", -apple-system, system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); font: 15px/1.5 var(--round);
+    background: radial-gradient(1200px 520px at 50% -80px, #ffe98a 0%, var(--sky) 45%, #fffaf0 100%) no-repeat, #fffaf0; min-height: 100vh; }
+  main { max-width: 1100px; margin: 0 auto; padding: 4px 16px 90px; }
+  a { color: #b45309; }
+  .dim { color: var(--dim); }
+  .appbar { display: flex; align-items: center; gap: 10px 18px; flex-wrap: wrap; padding: 14px 18px 12px; min-height: 63px; }
+  .appbar .appnav { margin: 1px 0; }
+  .appbar h1 { font: 700 22px/1 var(--round); margin: 0; display: flex; align-items: center; gap: 9px; white-space: nowrap; }
+  .appbar h1 a { color: inherit; text-decoration: none; display: flex; align-items: center; gap: 9px; }
+  .appbar h1 i { width: 26px; height: 26px; border-radius: 50%; background: var(--yellow); border: 2px solid var(--orange); display: inline-block; flex: none; }
+  .appnav { display: inline-flex; background: #fff; border: 2px solid var(--ink); border-radius: 12px; overflow: hidden; box-shadow: 3px 3px 0 rgba(31,41,55,.12); }
+  .appnav a { padding: 7px 15px; font: 600 14px var(--round); color: var(--ink); text-decoration: none; }
+  .appnav a + a { border-left: 1px solid var(--line); }
+  .appnav a.on { background: var(--yellow); }
+  .appnav a:hover:not(.on) { background: #fff7d6; }
+  h3 { font: 700 19px var(--hand); margin: 26px 0 4px; }
+  p.lead { margin: 0 0 14px; font-size: 14px; max-width: 780px; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+  .card.pick { cursor: pointer; }
+  .card.chosen { border-color: var(--orange); box-shadow: 0 0 0 3px #ffd98a; }
+  .tall { width: 100%; aspect-ratio: 9 / 16; background: #1f2937; display: block; object-fit: cover; }
+  .tall.face { aspect-ratio: 3 / 4; }
+  .tall.empty { display: flex; align-items: center; justify-content: center; color: #e5e7eb; font-size: 13px; text-align: center; padding: 12px; background: #374151; }
+  .body { padding: 9px 11px 11px; display: flex; flex-direction: column; gap: 5px; flex: 1; }
+  .card h4 { margin: 0; font: 700 15px/1.3 var(--round); overflow-wrap: anywhere; }
+  .small { font-size: 12.5px; margin: 0; }
+  .look { font-size: 12.5px; margin: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .bar { height: 7px; background: #f3f4f6; border-radius: 4px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--orange); }
+  .bad { color: var(--bad); font-size: 12.5px; margin: 0; overflow-wrap: anywhere; }
+
+  button, .btn { font: 600 13.5px var(--round); padding: 6px 11px; border-radius: 10px; border: 1px solid #cbd0d8; background: #fff; color: var(--ink); cursor: pointer; text-decoration: none; display: inline-block; }
+  button:hover, .btn:hover { background: #fff7d6; }
+  button.main { border: 2px solid var(--ink); background: var(--yellow); box-shadow: 2px 2px 0 rgba(31,41,55,.15); font-size: 15px; padding: 8px 16px; }
+  button:disabled { opacity: .5; cursor: default; background: #f3f4f6; }
+  .panel { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; margin-top: 8px; }
+  .panel label { display: block; font-size: 13.5px; font-weight: 600; margin: 10px 0 3px; }
+  .panel .hint { font-weight: 400; color: var(--dim); }
+  input[type=text], textarea, select { font: 15px var(--round); padding: 7px 10px; border: 1px solid #cbd0d8; border-radius: 9px; background: #fff; color: var(--ink); width: 100%; }
+  textarea { resize: vertical; min-height: 60px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+  @media (max-width: 700px) { .two { grid-template-columns: 1fr; } }
+  .who { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+  .who .card img, .who .card .tall { aspect-ratio: 3 / 4; }
+  .who .card .body { padding: 5px 7px; }
+  .who .card h4 { font-size: 13px; }
+  .note { font-size: 13px; color: var(--dim); margin: 8px 0 0; }
+  .empty { background: #fff; border: 1px dashed #cbd0d8; border-radius: 14px; padding: 22px; text-align: center; }
+  #toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px;
+    border-radius: 12px; font-size: 14px; display: none; z-index: 5; max-width: 90vw; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+  details summary { cursor: pointer; font-weight: 600; }
+  .checker { background: repeating-conic-gradient(#eef0f3 0% 25%, #fff 0% 50%) 50% / 18px 18px; }
+  .prod { width: 100%; aspect-ratio: 1; object-fit: contain; display: block; padding: 8px; }
+  .prodgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .who.prods { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
+  .who .card img.prod { aspect-ratio: 1; }
+  .noprod { aspect-ratio: 1; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 12.5px; color: var(--dim); padding: 8px; background: #f9fafb; }
+  .lrow { display: grid; grid-template-columns: 1fr 190px; gap: 8px; margin-bottom: 6px; }
+  @media (max-width: 600px) { .lrow { grid-template-columns: 1fr; } }
+  .reshow { border-top: 1px solid var(--line); padding-top: 6px; margin-top: 2px; font-size: 13px; }
+  .reshow select { font-size: 13px; padding: 4px 6px; margin-top: 4px; }
+</style>
+</head>
+<body>
+<header class="appbar">
+  <h1><a href="/" title="Back to your movies"><i></i>Penguin's Storyboard</a></h1>
+  <nav class="appnav" aria-label="Sections"><a href="/">Movies</a><a href="/characters">Characters</a><a href="/ugc" class="on">UGC</a><a href="/music/">Music</a><a href="/models">Models</a><a href="/worlds">Worlds</a></nav>
+</header>
+<main>
+  <p class="lead">Short upright videos of a made-up creator talking to her phone about a product, like TikTok, Reels and Shorts.
+    Make your creators once, then give one a product and four lines. Her lips move with the words, and the captions are added for you.</p>
+
+  <h3>Your shorts</h3>
+  <div id="shorts"></div>
+
+  <h3>Your products</h3>
+  <p class="lead">Photos of the real things you bought. The background is taken off for you, and the real product pops up in the short, or it cuts to it, while she talks.</p>
+  <div id="products"></div>
+  <details class="panel" id="newp">
+    <summary>Add a product photo</summary>
+    <div class="two">
+      <div><label for="pname">Product name <span class="hint">(as she says it)</span></label><input type="text" id="pname" maxlength="60" placeholder="Raspberry Pi 5"></div>
+      <div><label for="pfile">Photo <span class="hint">(from your phone is fine; the product on a plain table works best)</span></label><input type="file" id="pfile" accept="image/*,.heic"></div>
+    </div>
+    <div class="row" style="margin-top:12px"><button class="main" id="padd">Add it</button></div>
+    <p class="note" id="pnote">Only photos you took yourself, or pictures you're allowed to use.</p>
+  </details>
+
+  <h3>Make a short</h3>
+  <div class="panel" id="make">
+    <label>Who says it</label>
+    <div class="who" id="pick"></div>
+    <label>Product photo <span class="hint">(the real thing, shown in the short)</span></label>
+    <div class="who prods" id="ppick"></div>
+    <div class="two">
+      <div><label for="product">Product <span class="hint">(its name, as she says it)</span></label>
+        <input type="text" id="product" maxlength="60" placeholder="Raspberry Pi 5"></div>
+      <div><label for="place">Where she films</label><select id="place"></select></div>
+    </div>
+    <div id="looksbox"><label for="looks">What it looks like <span class="hint">(drawn in her hand when there is no photo: colour, size, shape)</span></label>
+    <input type="text" id="looks" maxlength="300" placeholder="a small green circuit board the size of a credit card, with silver ports on one side"></div>
+    <label id="holdsbox" style="font-weight:400;display:none"><input type="checkbox" id="holds"> She also holds a drawn copy of it in the video <span class="hint">(usually better off: drawn products look wrong)</span></label>
+    <label for="about">What to say about it <span class="hint">(only for "Suggest lines")</span></label>
+    <input type="text" id="about" maxlength="400" placeholder="replaced my old PC, fast, great for tinkering">
+    <label>Her four lines <span class="hint">(about 15 seconds in all; a line of at most 14 words fits one clip)<span class="showhint"> · beside each: what the line shows</span></span></label>
+    <div id="lines"></div>
+    <div class="row" style="margin-top:12px">
+      <button id="suggest">Suggest lines</button>
+      <button class="main" id="go">Make the short</button>
+    </div>
+    <p class="note" id="makenote">It takes about an hour and a half on this computer: one picture, then four clips of about 20 minutes each. It waits its turn in the queue with everything else.</p>
+  </div>
+
+  <h3>Your creators</h3>
+  <div id="creators"></div>
+  <details class="panel" id="newc">
+    <summary>Add a creator</summary>
+    <div class="two">
+      <div><label for="cname">Name</label><input type="text" id="cname" maxlength="40" placeholder="Priya"></div>
+      <div><label for="cplace">Where she usually films</label><select id="cplace"></select></div>
+    </div>
+    <label for="clook">How she looks <span class="hint">(age, where her family is from, skin, hair, glasses, what she wears)</span></label>
+    <textarea id="clook" maxlength="400" placeholder="an Indian American woman of 31, warm brown skin, long straight black hair in a low ponytail, small nose stud, a mustard cardigan over a white tee"></textarea>
+    <div class="two">
+      <div><label for="cvoice">Voice</label><select id="cvoice"></select></div>
+      <div><label>&nbsp;</label><button id="clisten">Listen</button></div>
+    </div>
+    <div class="row" style="margin-top:12px"><button class="main" id="cadd">Add her and draw her picture</button></div>
+    <p class="note">Her picture takes about four minutes. Only made-up people: don't describe a real person.</p>
+  </details>
+</main>
+<div id="toast"></div>
+<audio id="player"></audio>
+<script>
+const $ = s => document.querySelector(s);
+let ST = null, chosen = null, chosenP = '', sig = '';
+const SHOWS = [['', 'Just her'], ['pop', 'Product pops up'], ['cut', 'Cut to the product']];
+const DEF = ['', 'pop', 'cut', 'pop'];
+function showSelect(v, attrs) { return `<select ${attrs || ''}>${SHOWS.map(([k, t]) => `<option value="${k}"${k === v ? ' selected' : ''}>${t}</option>`).join('')}</select>`; }
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function toast(t) { const e = $('#toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', 6000); }
+async function post(url, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Storyboard': '1' }, body: JSON.stringify(body || {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Something went wrong.');
+  return j;
+}
+function listen(voice, pitch) {
+  if (!voice) return toast('Choose a voice first.');
+  const a = $('#player'); a.src = '/api/voice/sample?voice=' + encodeURIComponent(voice) + '&pitch=' + (pitch || 1); a.play().catch(() => {});
+}
+function voiceOptions(sel, current) {
+  const vs = (ST.voices || []).map(v => typeof v === 'string' ? v : (v.id || v.name));
+  sel.innerHTML = '<option value="">(choose)</option>' + vs.map(v => `<option${v === current ? ' selected' : ''}>${esc(v)}</option>`).join('');
+}
+
+function shortCard(s) {
+  const d = document.createElement('div'); d.className = 'card';
+  let top;
+  if (s.video) top = `<video class="tall" src="${esc(s.video)}#t=1.2" ${s.picture ? `poster="${esc(s.picture)}"` : ''} controls playsinline preload="metadata"></video>`;
+  else if (s.picture) top = `<img class="tall" src="${esc(s.picture)}" alt="">`;
+  else top = `<div class="tall empty">${s.state === 'making' ? 'Waiting its turn in the queue…' : 'No picture yet'}</div>`;
+  let mid = '';
+  if (s.state === 'making') mid = `<p class="small dim">Making: ${s.films} of ${s.shots} clips filmed</p><div class="bar"><i style="width:${Math.round(100 * (s.films + .3) / (s.shots + 1))}%"></i></div>`;
+  if (s.state === 'failed') mid = `<p class="bad">${esc(s.error || 'Something failed.')}</p><div class="row"><button data-again="${s.id}">Try again</button></div>`;
+  if (s.state === 'stopped') mid = `<div class="row"><button data-again="${s.id}">Finish it</button></div>`;
+  const links = s.video ? `<div class="row"><a class="btn" href="${esc(s.video)}" download>Download</a>${s.file ? '' : `<a class="btn" href="/#p=${s.id}" title="Open it in the movie editor to change single shots">Edit</a>`}</div>` : '';
+  let re = '';
+  if (!s.file && (s.state === 'done' || s.state === 'stopped') && s.films) {
+    const opts = '<option value="">No product photo</option>' + (ST.products || []).map(p => `<option value="${p.id}"${p.id === s.photo ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
+    re = `<details class="reshow"><summary>Product photo…</summary><select data-rp="${s.id}" style="width:100%">${opts}</select>
+      ${s.lines.map((l, i) => `<div title="${esc(l)}">${showSelect(s.shows[i] || '', `data-rs="${s.id}" style="width:100%"`)}</div>`).join('')}
+      <div class="row" style="margin-top:6px"><button data-reshow="${s.id}">Cut it again</button></div>
+      <p class="small dim">Nothing is filmed again: about a minute.</p></details>`;
+  }
+  d.innerHTML = `${top}<div class="body"><h4>${esc(s.name)}</h4>${mid}${links}${re}</div>`;
+  return d;
+}
+
+function creatorCard(c) {
+  const d = document.createElement('div'); d.className = 'card';
+  const pic = c.picture ? `<img class="tall face" src="${esc(c.picture)}" alt="${esc(c.name)}">`
+    : `<div class="tall empty">${c.drawing === 'running' ? 'Drawing her picture…' : c.drawing ? 'Her picture is waiting its turn…' : 'No picture'}</div>`;
+  d.innerHTML = `${pic}<div class="body"><h4>${esc(c.name)}</h4><p class="look dim">${esc(c.look)}</p>
+    <div class="row"><select data-voice="${c.id}" style="flex:1;min-width:0"></select><button data-listen="${c.id}">▶</button></div>
+    <div class="row"><button data-draw="${c.id}" ${c.drawing ? 'disabled' : ''}>Draw again</button><button data-remove="${c.id}">Remove</button></div></div>`;
+  voiceOptions(d.querySelector('select'), c.voice);
+  return d;
+}
+
+function productCard(p) {
+  const d = document.createElement('div'); d.className = 'card';
+  d.innerHTML = `<img class="prod checker" src="${esc(p.picture)}" alt="${esc(p.name)}"><div class="body"><h4>${esc(p.name)}</h4>
+    <p class="small dim">${p.cut ? (p.plain ? 'Shown as the whole photo' : 'Background taken off') : 'Shown as the whole photo (the background could not be taken off)'}</p>
+    <div class="row">${p.cut ? `<button data-plain="${p.id}" data-val="${p.plain ? '' : '1'}">${p.plain ? 'Take the background off' : 'Use the whole photo'}</button>` : ''}<button data-premove="${p.id}">Remove</button></div></div>`;
+  return d;
+}
+function renderPick() {
+  const pp = $('#ppick'); pp.innerHTML = '';
+  const none = document.createElement('div'); none.className = 'card pick' + (!chosenP ? ' chosen' : '');
+  none.innerHTML = '<div class="noprod">No photo: draw it in her hand</div><div class="body"><h4>None</h4></div>';
+  none.onclick = () => { chosenP = ''; renderPick(); };
+  pp.append(none);
+  (ST.products || []).forEach(p => {
+    const d = document.createElement('div'); d.className = 'card pick' + (chosenP === p.id ? ' chosen' : '');
+    d.innerHTML = `<img class="prod checker" src="${esc(p.picture)}" alt=""><div class="body"><h4>${esc(p.name)}</h4></div>`;
+    d.onclick = () => { chosenP = p.id; if (!$('#product').value) $('#product').value = p.name; renderPick(); };
+    pp.append(d);
+  });
+  const has = !!chosenP;
+  $('#looksbox').style.display = has ? 'none' : '';
+  $('#holdsbox').style.display = has ? 'block' : 'none';
+  document.querySelectorAll('.lshow').forEach((x, i) => { x.style.display = has ? '' : 'none'; if (has && !x.dataset.touched) x.value = DEF[i]; });
+  $('.showhint').style.display = has ? '' : 'none';
+}
+
+function render() {
+  const s = JSON.stringify([ST.shorts, ST.files, ST.products, ST.creators.map(c => [c.id, c.picture, c.drawing, c.voice]), chosen, chosenP]);
+  if (s === sig) return;
+  if (sig && document.querySelector('details.reshow[open]')) return;   // not while a product choice is being made
+  sig = s;
+  const all = [...ST.shorts, ...ST.files];
+  const sh = $('#shorts'); sh.innerHTML = '';
+  if (!all.length) sh.innerHTML = '<div class="empty">No shorts yet. Make one below.</div>';
+  else { const g = document.createElement('div'); g.className = 'grid'; all.forEach(x => g.append(shortCard(x))); sh.append(g); }
+
+  if (chosenP && !(ST.products || []).some(p => p.id === chosenP)) chosenP = '';
+  const pr = $('#products'); pr.innerHTML = '';
+  if (!(ST.products || []).length) pr.innerHTML = '<div class="empty">No product photos yet. Add one below.</div>';
+  else { const g = document.createElement('div'); g.className = 'prodgrid'; ST.products.forEach(p => g.append(productCard(p))); pr.append(g); }
+  if (!ST.cutout) $('#pnote').textContent = 'On this computer the background cannot be taken off, so the whole photo is shown, in a white frame. Only photos you took yourself, or pictures you may use.';
+  renderPick();
+
+  const cr = $('#creators'); cr.innerHTML = '';
+  if (!ST.creators.length) cr.innerHTML = '<div class="empty">No creators yet. Add one below.</div>';
+  else { const g = document.createElement('div'); g.className = 'grid'; ST.creators.forEach(c => g.append(creatorCard(c))); cr.append(g); }
+
+  const pk = $('#pick'); pk.innerHTML = '';
+  ST.creators.forEach(c => {
+    const d = document.createElement('div'); d.className = 'card pick' + (chosen === c.id ? ' chosen' : '');
+    d.innerHTML = (c.picture ? `<img class="tall" src="${esc(c.picture)}" alt="">` : '<div class="tall empty">…</div>') + `<div class="body"><h4>${esc(c.name)}</h4></div>`;
+    d.onclick = () => { chosen = c.id; const pl = $('#place'); if (c.place) pl.value = c.place; render(); };
+    pk.append(d);
+  });
+  if (!ST.creators.length) pk.innerHTML = '<p class="small dim">Add a creator first (at the bottom of the page).</p>';
+  $('#go').disabled = !ST.ltx;
+  if (!ST.ltx) $('#makenote').textContent = 'Shorts are filmed with LTX 2.5 (it moves the lips to the words). It is not ready on this computer: open Models to add it.';
+}
+
+async function load() {
+  try {
+    const first = !ST;
+    ST = await (await fetch('/api/ugc')).json();
+    if (first) {
+      const opts = ST.places.map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+      $('#place').innerHTML = opts; $('#cplace').innerHTML = opts;
+      voiceOptions($('#cvoice'), '');
+      $('#lines').innerHTML = [1, 2, 3, 4].map(n => `<div class="lrow"><input type="text" class="line" maxlength="160" placeholder="Line ${n}">${showSelect(DEF[n - 1], 'class="lshow"')}</div>`).join('');
+      document.querySelectorAll('.lshow').forEach(x => x.onchange = () => x.dataset.touched = '1');
+    }
+    render();
+  } catch (e) { /* the app is restarting: try again next time */ }
+}
+
+document.addEventListener('click', async e => {
+  const t = e.target;
+  try {
+    if (t.dataset.again) { await post(`/api/ugc/short/${t.dataset.again}/again`); toast('Back in the queue.'); sig = ''; load(); }
+    if (t.dataset.draw) { await post(`/api/ugc/creator/${t.dataset.draw}`, { draw: true }); toast('Her picture will be drawn again.'); sig = ''; load(); }
+    if (t.dataset.remove) {
+      const c = ST.creators.find(x => x.id === t.dataset.remove);
+      if (c && confirm(`Remove ${c.name}? Shorts already made with her stay.`)) { await post(`/api/ugc/creator/${c.id}/remove`); sig = ''; load(); }
+    }
+    if (t.dataset.listen) { const c = ST.creators.find(x => x.id === t.dataset.listen); listen(c.voice, c.pitch); }
+    if (t.dataset.plain) { await post(`/api/ugc/product/${t.dataset.plain}`, { plain: !!t.dataset.val }); sig = ''; load(); }
+    if (t.dataset.premove) {
+      const p = ST.products.find(x => x.id === t.dataset.premove);
+      if (p && confirm(`Remove the photo of ${p.name}? Shorts already made with it keep it.`)) { await post(`/api/ugc/product/${p.id}/remove`); sig = ''; load(); }
+    }
+    if (t.dataset.reshow) {
+      const id = t.dataset.reshow;
+      t.closest('details').open = false;
+      await post(`/api/ugc/short/${id}/product`, { photo: document.querySelector(`[data-rp="${id}"]`).value,
+        shows: [...document.querySelectorAll(`[data-rs="${id}"]`)].map(x => x.value) });
+      toast('It will be cut again with the product. About a minute.'); sig = ''; load();
+    }
+  } catch (err) { toast(err.message); }
+});
+document.addEventListener('change', async e => {
+  if (e.target.dataset.rp || e.target.dataset.rs) return;
+  const v = e.target.dataset.voice;
+  if (!v) return;
+  try { await post(`/api/ugc/creator/${v}`, { voice: e.target.value, pitch: 1 }); sig = ''; load(); toast('Voice changed.'); }
+  catch (err) { toast(err.message); }
+});
+$('#clisten').onclick = () => listen($('#cvoice').value, 1);
+$('#padd').onclick = async () => {
+  const f = $('#pfile').files[0], name = $('#pname').value.trim();
+  if (!name) return toast('Name the product.');
+  if (!f) return toast('Choose a photo.');
+  const b = $('#padd'); b.disabled = true; b.textContent = 'Taking the background off…';
+  try {
+    const r = await fetch('/api/ugc/product', { method: 'POST', body: f, headers: { 'X-Storyboard': '1',
+      'X-Filename': encodeURIComponent(f.name), 'X-Product-Name': encodeURIComponent(name) } });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Something went wrong.');
+    $('#pname').value = ''; $('#pfile').value = ''; chosenP = j.id; if (!$('#product').value) $('#product').value = j.name;
+    toast(j.cut ? 'Added, with the background taken off.' : 'Added. The background could not be taken off, so the whole photo is shown.');
+    sig = ''; load();
+  } catch (err) { toast(err.message); }
+  b.disabled = false; b.textContent = 'Add it';
+};
+$('#cadd').onclick = async () => {
+  try {
+    await post('/api/ugc/creator', { name: $('#cname').value, look: $('#clook').value, place: $('#cplace').value, voice: $('#cvoice').value });
+    $('#cname').value = ''; $('#clook').value = ''; toast('Added. Her picture is in the queue.'); sig = ''; load();
+  } catch (err) { toast(err.message); }
+};
+$('#suggest').onclick = async () => {
+  const b = $('#suggest'); b.disabled = true; b.textContent = 'Writing…';
+  try {
+    const r = await post('/api/ugc/write', { creator: chosen, product: $('#product').value, about: $('#about').value });
+    document.querySelectorAll('.line').forEach((x, i) => x.value = r.lines[i] || '');
+  } catch (err) { toast(err.message); }
+  b.disabled = false; b.textContent = 'Suggest lines';
+};
+$('#go').onclick = async () => {
+  if (!chosen) return toast('Choose who says it.');
+  const b = $('#go'); b.disabled = true;
+  try {
+    await post('/api/ugc/short', { creator: chosen, product: $('#product').value, looks: $('#looks').value, place: $('#place').value,
+      lines: [...document.querySelectorAll('.line')].map(x => x.value), photo: chosenP, holds: $('#holds').checked,
+      shows: [...document.querySelectorAll('.lshow')].map(x => x.value) });
+    toast('Your short is in the queue. It shows at the top of this page.'); sig = ''; load(); window.scrollTo({ top: 0, behavior: 'smooth' });
+  } catch (err) { toast(err.message); }
+  b.disabled = !ST.ltx;
+};
+load();
+setInterval(load, 5000);
+</script>
+</body>
+</html>

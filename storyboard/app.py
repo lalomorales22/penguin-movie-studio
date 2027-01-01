@@ -61,6 +61,7 @@ import play  # Take over: steer a finished movie like a game, one filmed move at
 import worlds  # Worlds: a place from a movie, played live with the keyboard (worlds.py, worlds.html, worlds/)
 import songs  # a song or voiceover of your own, made into shots (songs.py, song_worker.py)
 import gallery  # the Characters section: every character from every movie, to use again (gallery.py)
+import ugc  # UGC: made-up creators talking to their phone about a product, in short upright videos (ugc.py, ugc.html)
 
 PORT = int(os.environ.get("STORYBOARD_PORT", "8777"))
 HERE = Path(__file__).resolve().parent
@@ -403,7 +404,15 @@ def clip_model(name):
 
 def job_engine(job):
     """The family of a video job: the current choice while it waits, the one it ran with afterwards."""
-    return video_engine() if job["status"] == "waiting" else job.get("engine") or "wan"
+    return engine_for(P.get(job["project"])) if job["status"] == "waiting" else job.get("engine") or "wan"
+
+
+def engine_for(p):
+    """The family that films project p's videos. A UGC short (ugc.py) is filmed with LTX 2.5 whatever Models chose:
+    only LTX moves the lips to the spoken line."""
+    if (p or {}).get("ugc") and models.ltx_file():
+        return "ltx"
+    return video_engine()
 
 
 def refs_available():
@@ -520,6 +529,8 @@ def calib_key(job):
         return play.calib_key(job)
     if job["kind"] == "world":
         return worlds.calib_key(job)
+    if job["kind"] == "ugc":
+        return ugc.calib_key(job)
     if job["kind"] == "image":
         return "image_ref" if job_refs(job) else "image"
     if job["kind"] == "ref":
@@ -569,6 +580,8 @@ def estimate_job(job):
         return play.estimate_job(job)
     if job["kind"] == "world":
         return worlds.estimate_job(job)
+    if job["kind"] == "ugc":
+        return ugc.estimate_job(job)
     if job["kind"] == "movie":
         return 30
     if job["kind"] == "listen":  # measured on an M4: 32 seconds of song in 27 s; then the script, about 4 s a shot
@@ -882,7 +895,7 @@ def ltx_graph(text, w, h, frames, seed, prefix, start_image=None, voice=None):
     voice: lip sync. A sound file in ComfyUI's input folder (the shot's spoken line, where the movie will play it)
     is put in as the clip's sound and kept as it is, so the model only makes the picture, and the speaker's mouth
     is made to fit the words. This is the recipe of ComfyUI's own LTX-2.3 image-and-audio-to-video template."""
-    model = models.slot("video_model")
+    model = models.ltx_file() or models.slot("video_model")
     n = lambda kind, **inputs: {"class_type": kind, "inputs": inputs}
     g = {
         "1": (n("UnetLoaderGGUF", unet_name=model) if model.lower().endswith(".gguf") else
@@ -1681,6 +1694,8 @@ def job_label(job):
         return play.label(job)
     if job["kind"] == "world":
         return worlds.label(job)
+    if job["kind"] == "ugc":
+        return ugc.label(job)
     if job["kind"] == "movie":
         return f"Finished movie: {p['name']}"
     if job["kind"] == "listen":
@@ -2133,6 +2148,8 @@ def blocked(job):
         return play.blocked(job)
     if job["kind"] == "world":
         return worlds.blocked(job)
+    if job["kind"] == "ugc":
+        return ugc.blocked(job)
     if job["kind"] == "movie":
         if any(j["project"] == p["id"] and j["kind"] in ("image", "video", "music", "sfx", "voice", "listen") and j["status"] in ("waiting", "running")
                for j in S["jobs"]):
@@ -2158,7 +2175,7 @@ def blocked(job):
     # otherwise it would be filmed from the old picture.
     src = job_params(job)[1]
     if src == "picture":
-        if pending(p["id"], s["id"], "image"):
+        if pending(p["id"], s["id"], "image") or ugc.frames_pending(p["id"]):
             return "wait"
         if not s.get("image"):
             return "This shot has no picture to start from."
@@ -3003,7 +3020,12 @@ def run_job(job):
         return play.run_turn(job)
     if job["kind"] == "world":
         return worlds.run(job)
+    if job["kind"] == "ugc":
+        return ugc.run(job)
     why = why_no("video" if job["kind"] == "video" else "picture")
+    if job["kind"] == "video" and not why and engine_for(P.get(job["project"])) == "ltx" and video_engine() != "ltx":
+        missing = models.ltx_missing()   # a UGC short films with LTX even when another video model is chosen
+        why = ("LTX 2.5 also needs " + ", ".join(missing) + ".") if missing else ""
     if why:  # say it in plain words before the engine answers with a list of file names
         raise JobFailed(why)
     ensure_comfy()
@@ -3025,7 +3047,7 @@ def run_job(job):
         if job["kind"] == "video":
             job["seconds"], job["start_from"] = int(s.get("seconds", 3)), s.get("start_from", "picture")
             job["fast"] = is_fast(p)
-            job["engine"] = video_engine()
+            job["engine"] = engine_for(p)
             job["lips"] = job["engine"] == "ltx" and wants_lips(p, s)
             if job["engine"] == "ltx":  # the look without its "no ..." parts, and the spoken line for lip sync
                 text = video_prompt(p, s, lips=job["lips"], engine="ltx")
@@ -3145,7 +3167,7 @@ def worker():
             with LOCK:
                 if job["kind"] == "video":
                     job["seconds"], job["start_from"], job["fast"] = job_params(job)
-                    job["engine"] = video_engine()
+                    job["engine"] = engine_for(P.get(job["project"]))
                 job["status"] = "running"
                 job["started"] = time.time()
                 job["attempts"] = job.get("attempts", 0) + 1
@@ -3249,7 +3271,7 @@ def job_view(job, now):
         pr = PROGRESS.get(job.get("prompt_id"))
         frac = min(elapsed / est, 0.97) if est else 0
         phase = ("Joining the clips" if job["kind"] == "movie" else job.get("stage") or "Getting ready"
-                 if job["kind"] in ("music", "sfx", "voice", "world") else "Getting the model ready")
+                 if job["kind"] in ("music", "sfx", "voice", "world", "ugc") else "Getting the model ready")
         part, parts = job.get("part", 1), job.get("parts", 1)
         later = est * (parts - part) / parts  # parts of a long clip that have not started yet
         if pr and pr[1]:
@@ -3275,6 +3297,8 @@ def job_view(job, now):
         v["note"] = "Waits for an earlier job"
     if job["kind"] == "world":   # a click on it in the queue opens the world, not the project
         v["link"] = worlds.link(job)
+    if job["kind"] == "ugc":
+        v["link"] = ugc.link(job)
     return v
 
 
@@ -3669,6 +3693,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.startswith("/worlds") and worlds.handle_get(self, path, parse_qs(urlparse(self.path).query)):
             return
+        if path.startswith(("/ugc", "/api/ugc")) and ugc.handle_get(self, path, parse_qs(urlparse(self.path).query)):
+            return
         self.fail("Not found", 404)
 
     def voice_sample(self, voice, pitch=1.0):
@@ -3765,6 +3791,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(play.handle_post(self, path, json.loads(raw.decode() or "{}") if raw else {}))
             if path.startswith("/api/worlds/"):
                 return self.send_json(worlds.handle_post(self, path, json.loads(raw.decode() or "{}") if raw else {}))
+            if path == "/api/ugc/product":   # a photo of a real product (the body is the file)
+                return self.send_json(ugc.add_product(self, raw))
+            if path.startswith("/api/ugc/"):
+                return self.send_json(ugc.handle_post(self, path, json.loads(raw.decode() or "{}") if raw else {}))
             if re.match(r"^/api/project/[A-Za-z0-9]+/soundtrack$", path):
                 return self.send_json(self.soundtrack(path.split("/")[3], raw))
             m = re.match(r"^/api/project/([A-Za-z0-9]+)/song$", path)
@@ -4368,6 +4398,7 @@ def main():
     load_all()
     play.attach(sys.modules[__name__])
     worlds.attach(sys.modules[__name__])
+    ugc.attach(sys.modules[__name__])
     models.hooks["bake"] = start_bake
     models.hooks["baking"] = lambda: RUNTIME["bake"]["state"] in ("waiting", "running")
     for target in (worker, keep_awake, comfy_watch, progress_listener, ollama_watch):
