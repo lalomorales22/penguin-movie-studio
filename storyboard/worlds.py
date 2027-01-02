@@ -403,7 +403,9 @@ def start_making(b):
     A.atomic_write(d / "recipe.json", {
         "project": pid, "shot": sid, "number": i + 1, "movie": p.get("name") or "", "picture": s["image"], "still": still,
         "name": name, "words": one_line(b.get("words"), 1200), "horizon": horizon,
-        "shape": p.get("shape", "wide"), "seed": SEED + n - 1, "asked": round(time.time(), 3)})
+        "shape": p.get("shape", "wide"), "seed": SEED + n - 1, "asked": round(time.time(), 3),
+        "cast": [{"project": str(x.get("project") or pid), "id": str(x.get("id"))} for x in (b.get("cast") or [])
+                 if isinstance(x, dict) and x.get("id")][:60] if isinstance(b.get("cast"), list) else None})
     with A.LOCK:
         if pid not in A.P:
             raise ValueError("That project no longer exists.")
@@ -548,6 +550,15 @@ def run(job):
         "from": {k: r.get(k) for k in ("project", "shot", "number", "movie")}})
     for f in ("canvas.png", "job.json"):      # painted.png stays: the rest can be done again from it
         (d / f).unlink(missing_ok=True)
+    # a place made anew: whoever was lifted out of the old picture is lifted out of the new one when it is next opened
+    for f in list(d.glob("lift-*.png")) + list(d.glob("*-before-lift.*")):
+        f.unlink(missing_ok=True)
+    if (d / ROSTER).is_file():
+        r = roster_of(d)
+        r.pop("lifted", None)
+        for x in r["cast"]:
+            x.pop("lifted", None)
+        save_roster(d, r)
     A.log(f"{job['id']}: world {d.name} made: {json.dumps({k: facts.get(k) for k in ('laid_in', 'fit', 'picture', 'took')})}")
 
 
@@ -751,14 +762,8 @@ def make_stand(src, out):
     k = STAND_HIGH / im.height
     im = im.resize((max(8, round(im.width * k)), STAND_HIGH), Image.LANCZOS)
     edge = max(4, STAND_HIGH // 70)
-    if cut:   # a white paper edge round the figure: its outline grown, under it
-        alpha = im.getchannel("A").point(lambda v: 255 if v > 90 else 0)
-        canvas = Image.new("RGBA", (im.width + 2 * edge, im.height + 2 * edge), (0, 0, 0, 0))
-        grown = Image.new("L", canvas.size, 0)
-        grown.paste(alpha, (edge, edge))
-        grown = grown.filter(ImageFilter.MaxFilter(2 * edge + 1)).filter(ImageFilter.GaussianBlur(1))
-        canvas.paste(Image.new("RGBA", canvas.size, (250, 248, 242, 255)), (0, 0), grown)
-        canvas.alpha_composite(im, (edge, edge))
+    if cut:
+        canvas = paper_edge(im, edge)
     else:     # the whole picture as a card: a white border with round corners
         canvas = Image.new("RGBA", (im.width + 4 * edge, im.height + 4 * edge), (0, 0, 0, 0))
         mask = Image.new("L", canvas.size, 0)
@@ -770,6 +775,302 @@ def make_stand(src, out):
     part = out.with_name(out.stem + "_new.png")
     canvas.save(part, pnginfo=info)
     os.replace(part, out)
+
+
+def paper_edge(im, edge):
+    """A see-through figure with a white paper edge round it: its outline grown, under it."""
+    from PIL import Image, ImageFilter
+    alpha = im.getchannel("A").point(lambda v: 255 if v > 90 else 0)
+    canvas = Image.new("RGBA", (im.width + 2 * edge, im.height + 2 * edge), (0, 0, 0, 0))
+    grown = Image.new("L", canvas.size, 0)
+    grown.paste(alpha, (edge, edge))
+    grown = grown.filter(ImageFilter.MaxFilter(2 * edge + 1)).filter(ImageFilter.GaussianBlur(1))
+    canvas.paste(Image.new("RGBA", canvas.size, (250, 248, 242, 255)), (0, 0), grown)
+    canvas.alpha_composite(im, (edge, edge))
+    return canvas
+
+
+# ---------------------------------------------------------------- who is in a made world
+
+# Every made world keeps its own cast in cast.json beside world.json: {"cast": [{"project", "id", "lifted"?}], "lifted": t}.
+# It starts as the characters chosen when the world was made (the shot's, unless changed), and any character of any
+# movie can be added later. A character the picture model painted into the place (it stood in the shot) is lifted out
+# of the place's picture once: cut out with its own look from the film, the hole filled from round it, and that figure
+# is then the one that is played ("lifted": the file in the world's folder), starting where it stood.
+ROSTER = "cast.json"
+
+
+def roster_of(d):
+    """The cast list of a made world (its folder d): what was saved, else the characters of the shot it was made from."""
+    try:
+        r = json.loads((d / ROSTER).read_text(encoding="utf-8"))
+        if isinstance(r.get("cast"), list):
+            return r
+    except (OSError, ValueError, AttributeError):
+        pass
+    r = {"cast": []}
+    try:
+        src = json.loads((d / "world.json").read_text(encoding="utf-8")).get("from") or {}
+        rec = recipe_of(d) or {}
+    except (OSError, ValueError):
+        return r
+    if isinstance(rec.get("cast"), list):
+        r["cast"] = [{"project": str(x.get("project")), "id": str(x.get("id"))} for x in rec["cast"] if isinstance(x, dict)]
+        return r
+    with A.LOCK:
+        p = copy.deepcopy(A.P.get(src.get("project")))
+    if p:
+        _, s = A.find_shot(p, src.get("shot"))
+        if s:
+            words = " ".join(f"{s.get('motion') or ''} {s.get('text') or ''}".split())
+            r["cast"] = [{"project": p["id"], "id": c["id"]} for c in A.shot_cast(p, {"who": s.get("who"), "text": words})]
+    return r
+
+
+def save_roster(d, r):
+    A.atomic_write(d / ROSTER, r)
+
+
+def roster_view(d):
+    """The cast of a made world as the page wants it (cast_view's items), the lifted ones first, once lifted."""
+    r = roster_of(d)
+    if "lifted" not in r and A.models.SYSTEM == "Darwin":
+        try:
+            lift_people(d, r)
+        except Exception as e:  # noqa: BLE001 (the world plays on without it)
+            A.log("worlds: lifting the characters out of", d.name, "did not work:", repr(e))
+        r["lifted"] = round(time.time(), 3)
+        save_roster(d, r)
+    out, seen = [], set()
+    with A.LOCK:
+        projects = {x["project"]: copy.deepcopy(A.P.get(x["project"])) for x in r["cast"]}
+    for x in r["cast"]:
+        p = projects.get(x["project"])
+        c = A.find_cast(p, x["id"]) if p else None
+        if not c or (x["project"], x["id"]) in seen:
+            continue
+        seen.add((x["project"], x["id"]))
+        v = cast_view(p, [c])[0]
+        v["project"], v["movie"] = p["id"], p.get("name") or ""
+        lift = x.get("lifted")
+        if isinstance(lift, dict) and (d / str(lift.get("file"))).is_file():
+            f = d / lift["file"]
+            v["built"], v["stand"] = "cutout", {"url": f"/worlds/sets/{d.name}/{f.name}?v={int(f.stat().st_mtime)}",
+                                                "aspect": lift["aspect"], "full": True, "cut": True, "height": 1.0,
+                                                "at": lift["at"]}
+            v["lifted"] = True
+        out.append(v)
+    return sorted(out, key=lambda v: not v.get("lifted"))
+
+
+def everyone():
+    """Every character of every movie that can come into a world (a built one, or one with a picture), by movie."""
+    with A.LOCK:
+        projects = [copy.deepcopy(p) for p in A.P.values() if p.get("cast") and (p.get("ugc") or {}).get("role") != "short"]
+    out = []
+    for p in sorted(projects, key=lambda p: (p.get("name") or "").lower()):
+        mdir = A.media_dir(p["id"])
+        chars = []
+        for c in p.get("cast") or []:
+            kind, _ = built_for(c.get("name"), c.get("look"))
+            ref = c.get("ref")
+            pic = f"/media/{p['id']}/{ref}" if ref and (mdir / ref).is_file() else None
+            if kind or pic:
+                chars.append({"id": c["id"], "name": (c.get("name") or "").strip() or "(no name)", "picture": pic, "built": kind})
+        if chars:
+            out.append({"project": p["id"], "movie": p.get("name") or "", "cast": chars})
+    return out
+
+
+def change_roster(name, b):
+    """{"cast": [{"project", "id"}]}: who is in this made world from now on (the lifted ones keep their figures)."""
+    d = sets_folder() / name
+    if not (d / "world.json").is_file():
+        raise ValueError("That world is no longer there.")
+    want = b.get("cast")
+    if not isinstance(want, list) or len(want) > 60:
+        raise ValueError("That is not a list of characters.")
+    r = roster_of(d)
+    old = {(x["project"], x["id"]): x for x in r["cast"]}
+    new = []
+    with A.LOCK:
+        for x in want:
+            if not isinstance(x, dict):
+                continue
+            key = (str(x.get("project")), str(x.get("id")))
+            p = A.P.get(key[0])
+            if p and A.find_cast(p, key[1]) and key not in {(y["project"], y["id"]) for y in new}:
+                new.append(old.get(key) or {"project": key[0], "id": key[1]})
+    r["cast"] = new
+    save_roster(d, r)
+    return {"ok": True, "cast": roster_view(d)}
+
+
+def _fill(a, known):
+    """Fill the unknown part of a picture (or of the distances) from round it, smoothly: each half-size copy of it is
+    filled first and the gaps take its colours (pull-push)."""
+    import numpy as np
+    w = known.astype(np.float32)
+    a = a.astype(np.float32) * (w[..., None] if a.ndim == 3 else w)
+    levels = []
+    while min(w.shape) > 2:
+        levels.append((a, w))
+        h2, w2 = (w.shape[0] + 1) // 2 * 2, (w.shape[1] + 1) // 2 * 2
+        pa = np.zeros((h2, w2) + a.shape[2:], np.float32); pa[:a.shape[0], :a.shape[1]] = a
+        pw = np.zeros((h2, w2), np.float32); pw[:w.shape[0], :w.shape[1]] = w
+        a = pa[0::2, 0::2] + pa[1::2, 0::2] + pa[0::2, 1::2] + pa[1::2, 1::2]
+        w = pw[0::2, 0::2] + pw[1::2, 0::2] + pw[0::2, 1::2] + pw[1::2, 1::2]
+        k = np.minimum(w, 1) / np.maximum(w, 1e-6)
+        a = a * (k[..., None] if a.ndim == 3 else k)
+        w = np.minimum(w, 1)
+    full = a / np.maximum(w, 1e-6)[..., None] if a.ndim == 3 else a / np.maximum(w, 1e-6)
+    from scipy import ndimage
+    for la, lw in reversed(levels):
+        zoom = (2, 2) + ((1,) if full.ndim == 3 else ())
+        up = ndimage.zoom(full, zoom, order=1, mode="nearest", grid_mode=True)
+        if up.shape[0] < lw.shape[0] or up.shape[1] < lw.shape[1]:
+            up = np.pad(up, ((0, max(0, lw.shape[0] - up.shape[0])), (0, max(0, lw.shape[1] - up.shape[1])))
+                        + (((0, 0),) if up.ndim == 3 else ()), mode="edge")
+        up = up[:lw.shape[0], :lw.shape[1]]
+        mine = la / np.maximum(lw, 1e-6)[..., None] if la.ndim == 3 else la / np.maximum(lw, 1e-6)
+        m = lw[..., None] if la.ndim == 3 else lw
+        full = mine * m + up * (1 - m)
+    return full
+
+
+def lift_people(d, r):
+    """Cut the characters that stand in a made world's picture out of it (Apple Vision finds what stands out in the
+    film's own view), give each to a character of the shot it was made from, fill the holes in the picture and in the
+    distances, and keep the originals (*-before-lift). Changes r (the cast list) in place."""
+    import numpy as np
+    from PIL import Image
+    from scipy import ndimage
+    import ugc
+    exe = ugc.cutout_tool()
+    w = json.loads((d / "world.json").read_text(encoding="utf-8"))
+    src = w.get("from") or {}
+    with A.LOCK:
+        p = copy.deepcopy(A.P.get(src.get("project")))
+    shot_ids = set()
+    if p:
+        _, s = A.find_shot(p, src.get("shot"))
+        if s:
+            words = " ".join(f"{s.get('motion') or ''} {s.get('text') or ''}".split())
+            shot_ids = {c["id"] for c in A.shot_cast(p, {"who": s.get("who"), "text": words})}
+    chars = [c for c in (p or {}).get("cast") or [] if c["id"] in shot_ids and not built_for(c.get("name"), c.get("look"))[0]]
+    if not exe or not chars:
+        return
+    g, film = w["ground"], w.get("film") or {}
+    W, H = g["size"]
+    around_f, near_f = d / Path(g["around"]).name, d / Path(g["nearness"]).name
+    pic = np.asarray(Image.open(around_f).convert("RGB"))
+    if pic.shape[:2] != (H, W):
+        return
+    near = np.frombuffer(near_f.read_bytes(), "<u2").reshape(H, W).astype(np.float32)
+    # the film's own view: where the characters stood
+    cx = int(W * (0.5 + float(film.get("turn") or 0) / 360)) % W
+    half = int(W * min(150.0, float(film.get("lens") or 90)) / 360 * 0.7)
+    x0, x1, y0, y1 = max(0, cx - half), min(W, cx + half), int(H * 0.15), int(H * 0.97)
+    work = d / "lift-work"
+    work.mkdir(exist_ok=True)
+    try:
+        Image.fromarray(pic[y0:y1, x0:x1]).save(work / "front.png")
+        out = subprocess.run([str(exe), "--masks", str(work / "front.png"), str(work / "m")], capture_output=True, text=True, timeout=120)
+        figures = []
+        for i in range(1, int((out.stdout.strip() or "0").split()[-1]) + 1):
+            m = np.asarray(Image.open(work / f"m_{i}.png").convert("L")).astype(np.float32) / 255
+            ys, xs = np.nonzero(m > 0.5)
+            if not len(xs):
+                continue
+            share = len(xs) / m.size
+            bx0, bx1, by0, by1 = xs.min(), xs.max(), ys.min(), ys.max()
+            touches = bx0 <= 1 or bx1 >= m.shape[1] - 2
+            feet = y0 + by1
+            if not (0.002 <= share <= 0.35) or touches or feet < H * 0.5:     # a figure stands on the ground in view
+                continue
+            full = np.zeros((H, W), np.float32)
+            full[y0:y1, x0:x1] = m
+            figures.append({"mask": full, "box": (x0 + bx0, y0 + by0, x0 + bx1, y0 + by1), "share": share})
+        if not figures:
+            return
+        # which figure is which character: by their colours (hue weighted by how strong the colour is)
+        def hues(rgb, weight):
+            hsv = np.asarray(Image.fromarray(rgb.astype(np.uint8)).convert("HSV")).reshape(-1, 3).astype(np.float32)
+            wt = weight.reshape(-1) * hsv[:, 1] / 255
+            hst = np.bincount((hsv[:, 0] / 256 * 12).astype(int), weights=wt, minlength=12)[:12]
+            return hst / (hst.sum() + 1e-6)
+        for f_ in figures:
+            bx0, by0, bx1, by1 = f_["box"]
+            f_["hue"] = hues(pic[by0:by1 + 1, bx0:bx1 + 1], f_["mask"][by0:by1 + 1, bx0:bx1 + 1])
+        mdir = A.media_dir(p["id"])
+        pairs = []
+        for c in chars:
+            if not c.get("ref") or not (mdir / c["ref"]).is_file():
+                continue
+            ref = Image.open(mdir / c["ref"]).convert("RGBA")
+            ref.thumbnail((256, 256))
+            a = np.asarray(ref).astype(np.float32)
+            hc = hues(a[..., :3], a[..., 3] / 255)
+            for k, f_ in enumerate(figures):
+                pairs.append((1 - np.minimum(hc, f_["hue"]).sum() - 0.05 * f_["share"], c["id"], k))
+        pairs.sort()
+        taken_c, taken_f, given = set(), set(), {}
+        for cost, cid, k in pairs:
+            if cid in taken_c or k in taken_f:
+                continue
+            taken_c.add(cid); taken_f.add(k); given[cid] = figures[k]
+        if not given:
+            return
+        hole = np.zeros((H, W), bool)
+        for cid, f_ in given.items():
+            bx0, by0, bx1, by1 = f_["box"]
+            pad = max(2, (bx1 - bx0) // 30)
+            sx0, sy0, sx1, sy1 = max(0, bx0 - pad), max(0, by0 - pad), min(W, bx1 + pad + 1), min(H, by1 + pad + 1)
+            rgba = np.dstack([pic[sy0:sy1, sx0:sx1], (np.clip(f_["mask"][sy0:sy1, sx0:sx1], 0, 1) * 255).astype(np.uint8)])
+            im = Image.fromarray(rgba, "RGBA")
+            k = STAND_HIGH / im.height
+            im = im.resize((max(8, round(im.width * k)), STAND_HIGH), Image.LANCZOS)
+            card = paper_edge(im, max(3, STAND_HIGH // 110))
+            name = f"lift-{re.sub(r'[^a-z0-9]', '', cid.lower())}.png"
+            card.save(d / name)
+            # where it stood: its feet on the ground, how near that ground is, and how high its head is
+            fx = (bx0 + bx1) / 2
+            row = min(H - 1, by1 + 2)
+            q = float(near[row, int(fx)]) * float(g["most"]) / 65535
+            entry = {"file": name, "aspect": round(card.width / card.height, 4),
+                     "at": {"u": round((fx + 0.5) / W, 5), "v_feet": round((by1 + 0.5) / H, 5), "v_top": round((by0 + 0.5) / H, 5),
+                            "q": round(max(q, 1e-4), 6)}}
+            for x in r["cast"]:
+                if x["project"] == p["id"] and x["id"] == cid:
+                    x["lifted"] = entry
+                    break
+            else:
+                r["cast"].append({"project": p["id"], "id": cid, "lifted": entry})
+            # the hole: the figure, grown a little, and a little more below it (its shadow on the ground)
+            m = f_["mask"] > 0.25
+            grow = max(3, (bx1 - bx0) // 25)
+            m = ndimage.binary_dilation(m, iterations=grow)
+            sh = np.zeros_like(m)
+            sh[max(0, by1 - grow * 2):min(H, by1 + grow * 4), max(0, bx0 - grow * 2):min(W, bx1 + grow * 2)] = True
+            hole |= m | sh
+        for f in (around_f, near_f):     # the originals, once
+            keep = f.with_name(f.stem + "-before-lift" + f.suffix)
+            if not keep.exists():
+                shutil.copyfile(f, keep)
+        filled = ndimage.gaussian_filter(_fill(pic.astype(np.float32), ~hole), sigma=(2.5, 2.5, 0))
+        noise = np.random.default_rng(7).normal(0, 2.0, filled.shape)      # a little grain, as the paint round it has
+        pic2 = np.where(hole[..., None], np.clip(filled + noise, 0, 255), pic).astype(np.uint8)
+        part = around_f.with_name(around_f.stem + "-new.png")
+        Image.fromarray(pic2).save(part)
+        os.replace(part, around_f)
+        near2 = np.where(hole, _fill(near, ~hole), near)
+        part = near_f.with_name(near_f.stem + "-new.bin")
+        part.write_bytes(np.clip(np.round(near2), 0, 65535).astype("<u2").tobytes())
+        os.replace(part, near_f)
+        A.log(f"worlds: lifted {len(given)} of {len(figures)} figures out of {d.name}: "
+              + ", ".join(next(c['name'] for c in chars if c['id'] == cid) for cid in given))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 # ---------------------------------------------------------------- finding the shots in a film put together elsewhere
@@ -926,6 +1227,11 @@ def moment(pid, at):
         shot_view["words"], shot_view["place"] = place_words(p, shot)      # suggestions for making this place into a world
         own = made_for(pid, shot["id"])
         world, fits = (own["id"], True) if own else world_for(shot.get("text"))
+        if own:   # a world made from this shot: its own cast list comes in
+            return {"movie": {"id": pid, "name": p.get("name") or "", "url": f"/movie/{pid}/{movie.name}",
+                              "seconds": round(total, 3), "shape": p.get("shape", "wide")},
+                    "at": round(at, 3), "found": found, "shot": shot_view, "cast": roster_view(sets_folder() / own["id"]),
+                    "world": world, "fits": fits, "made": True}
     else:  # the movie's time could not be matched to its shots: everyone in the movie is brought in
         cast, shot_view, own = p.get("cast") or [], None, None
         world, fits = world_for("")
@@ -1053,6 +1359,11 @@ def handle_get(handler, path, query):
         handler.send_file(HERE / "worlds.html")
     elif path == "/worlds/state":
         handler.send_json(view(query))
+    elif path == "/worlds/cast":      # ?world=<a made world>: who is in it; and everyone who could be added
+        name = (query.get("world") or [""])[0]
+        d = sets_folder() / name
+        handler.send_json({"cast": roster_view(d) if SET_NAME.match(name) and (d / "world.json").is_file() else None,
+                           "everyone": everyone()})
     elif path == "/worlds/vendor/three.module.min.js":
         handler.send_file(HERE / "vendor" / "three.module.min.js")
     elif path.startswith("/worlds/plays/") and PLAY_NAME.match(path[len("/worlds/plays/"):]):
@@ -1078,6 +1389,8 @@ def handle_post(handler, path, b):
         return remove_play(parts[1])
     if parts == ["make"]:
         return start_making(b)
+    if len(parts) == 3 and parts[0] == "set" and SET_NAME.match(parts[1]) and parts[2] == "cast":
+        return change_roster(parts[1], b)
     if 2 <= len(parts) <= 3 and parts[0] == "set" and SET_NAME.match(parts[1]):
         act = {2: change_set, 3: {"again": make_again, "remove": remove_set}.get(parts[-1])}[len(parts)]
         if act:

@@ -26,7 +26,7 @@ const NEAREST = 1.5;       // nobody comes nearer to the camera's spot than this
 // the sky at the top), kept as nearness, one camera height divided by the distance, because that runs straight
 // along flat ground. Two bytes a dot, the low one first; 65535 means `most`.
 export async function readNearness(url, [W, H], most) {
-  const res = await fetch(url);
+  const res = await fetch(url, { cache: 'no-cache' });      // (asked again each time: a lifted character changes it)
   if (!res.ok) throw new Error('A file of this world is missing.');
   const buf = await res.arrayBuffer();
   if (buf.byteLength !== W * H * 2) throw new Error('A file of this world did not arrive whole.');
@@ -256,7 +256,7 @@ export async function buildSet(data, renderer) {
   if (!g.around || !g.nearness || !(W > 8) || !(H > 4) || !(g.most > 0)) throw new Error('This world’s files are not ones the app can open.');
   const most = renderer.capabilities.maxTextureSize;
   const [near, bitmap] = await Promise.all([readNearness(g.nearness_url || g.nearness, g.size, g.most),
-    fetch(g.around_url || g.around).then(r => { if (!r.ok) throw new Error('This world’s picture is missing.'); return r.blob(); }).then(b => openPicture(b, most))]);
+    fetch(g.around_url || g.around, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('This world’s picture is missing.'); return r.blob(); }).then(b => openPicture(b, most))]);
   const ground = new Ground(near, W, H, eye);
 
   const map = new THREE.Texture(bitmap);

@@ -662,6 +662,16 @@ def main():
             web.post(f"/api/worlds/set/{name}", {"name": "Another name", "eye": 2})
             world = json.loads(web.get(f"/worlds/sets/{name}/world.json", raw=True)[0])
             assert (world["name"], world["ground"]["eye"]) == ("Another name", 2), str(world)[:300]
+            # its own cast list: the shot's characters to begin with; any movie's characters added; one taken out
+            got = web.get(f"/worlds/cast?world={name}")
+            mine = [{"project": c["project"], "id": c["id"]} for c in got["cast"]]
+            marla = next((x for x in got["everyone"] if x["project"] == long_film), None)
+            assert marla and [c["name"] for c in marla["cast"]] == ["Marla"], "Marla is not among everyone: " + str(got["everyone"])[:300]
+            r = web.post(f"/api/worlds/set/{name}/cast", {"cast": mine + [{"project": long_film, "id": "cc0ffee31"}]})
+            assert [c["name"] for c in r["cast"]][-1] == "Marla" and r["cast"][-1]["built"] == "cutout", str(r)[:300]
+            r = web.post(f"/api/worlds/set/{name}/cast", {"cast": [{"project": long_film, "id": "cc0ffee31"}]})
+            assert [c["name"] for c in r["cast"]] == ["Marla"], str(r)[:300]
+            assert [c["name"] for c in web.get(f"/worlds/cast?world={name}")["cast"]] == ["Marla"], "the cast list was not kept"
             again = web.post("/api/worlds/make", dict(ask, name="Another name"))["set"]
             assert wait(again, "made")["name"] == "Another name 2", "two worlds of one shot have the same name"
             for n in (again, name):
@@ -669,7 +679,7 @@ def main():
             st = web.get("/worlds/state")
             assert not st["made"] and not st["making"], "a removed world is still listed"
             assert not list((data / "worlds" / "sets").iterdir()), "a removed world's folder is still there"
-            return f"made as {name} ({w} x {h} distances), stopped and carried on, opened from second 0.5, renamed, made twice, removed"
+            return f"made as {name} ({w} x {h} distances), stopped and carried on, opened from second 0.5, renamed, its cast list changed (Marla from another movie added), made twice, removed"
 
         @check("Worlds: the words the page suggests say what lies round a shot, not what stands in it")
         def _():

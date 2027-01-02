@@ -80,6 +80,13 @@
   .bar button.who.away.on { color: var(--ink); }
   .bar button.who b { font-weight: 700; opacity: .6; margin-right: 5px; }
 
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; border: 2px solid var(--ink); border-radius: 999px; padding: 3px 6px 3px 4px; background: #fff; font-size: 14px; }
+  .chip img { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; background: #eee; }
+  .chip button { border: 0; background: none; cursor: pointer; font-size: 15px; padding: 0 2px; }
+  .pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin: 8px 0; }
+  .pick label { display: flex; align-items: center; gap: 6px; font-size: 14px; cursor: pointer; }
+  .pick img { width: 34px; height: 34px; border-radius: 8px; object-fit: cover; background: #eee; }
   .panel { background: var(--paper); border: 2px solid var(--ink); border-radius: 18px; padding: 14px 18px 16px; margin-top: 14px; box-shadow: 5px 5px 0 rgba(31,41,55,.12); }
   .panel h3 { font: 700 20px var(--hand); margin: 0 0 6px; }
   .keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 6px 22px; }
@@ -171,6 +178,7 @@
     </div>
   </div>
   <div class="panel" id="make" hidden></div>
+  <div class="panel" id="castpanel" hidden></div>
   <div class="panel">
     <h3>The keys</h3>
     <div class="keys">
@@ -377,25 +385,65 @@ function horizonPicture(url) {
   return box;
 }
 
+// Everyone who could come into a world, by movie (asked once): [{project, movie, cast: [{id, name, picture, built}]}]
+let EVERY = null;
+async function everyone() { if (!EVERY) EVERY = (await api('/worlds/cast')).everyone; return EVERY; }
+const face = c => c.picture ? h('img', { src: c.picture, alt: '' }) : h('img', { alt: '' });
+function pickList(chars, checked, project) {
+  return h('div', { class: 'pick' }, ...chars.map(c => h('label', {}, h('input', { type: 'checkbox', 'data-project': project, 'data-id': c.id, ...(checked(c) ? { checked: '' } : {}) }), face(c), c.name)));
+}
+const picked = box => [...box.querySelectorAll('input[type=checkbox]:checked')].map(x => ({ project: x.dataset.project, id: x.dataset.id }));
+
+// Who is in a made world: its own list, a character taken off it, or added from any movie. The world opens again.
+function castPanel(world, roster) {
+  const box = $('#castpanel');
+  const save = async list => { try { await api(`/api/worlds/set/${world.id}/cast`, { cast: list }); location.reload(); } catch (e) { toast(e.message); } };
+  const mine = roster.map(c => ({ project: c.project, id: c.id }));
+  const movies = h('select', {}, ...(EVERY || []).map((x, i) => h('option', { value: i }, x.movie)));
+  const here = world.project && (EVERY || []).findIndex(x => x.project === world.project);
+  if (here >= 0) movies.value = here;
+  const list = h('div');
+  const showMovie = () => { const x = EVERY[+movies.value]; list.replaceChildren(x ? pickList(x.cast.filter(c => !mine.some(y => y.project === x.project && y.id === c.id)), () => false, x.project) : ''); };
+  movies.onchange = showMovie;
+  box.replaceChildren(h('h3', {}, 'Who is in this world'),
+    roster.length ? h('div', { class: 'chips' }, ...roster.map(c => h('span', { class: 'chip', title: (c.lifted ? 'Lifted out of the picture of the place. ' : '') + 'From ' + (c.movie || 'a movie') },
+      face(c), c.name + (c.lifted ? ' ✂' : ''), h('button', { 'aria-label': 'Take ' + c.name + ' out of this world', title: 'Take out of this world', onclick: () => save(mine.filter(y => !(y.project === c.project && y.id === c.id))) }, '×'))))
+      : h('p', { class: 'small-note' }, 'Nobody yet: the usual four play here. Add characters from any of your movies.'),
+    h('details', {}, h('summary', {}, 'Add characters from any movie'),
+      h('div', { style: 'margin-top:8px' }, movies), list,
+      h('button', { class: 'primary', onclick: () => { const add = picked(list); if (!add.length) return toast('Tick who should come.'); save([...mine, ...add]); } }, 'Add to this world')),
+    h('p', { class: 'small-note' }, 'Characters with a picture in Characters come as paper cutouts of it. One marked ✂ stood in the shot and was lifted out of the picture of the place, in its look from the film.'));
+  if (EVERY && EVERY.length) showMovie();
+  box.hidden = false;
+}
+
 function makeForm(m) {
   const pic = horizonPicture(m.shot.picture);
+  const who = h('div', {}, h('p', { class: 'small-note' }, 'Looking for the characters of this movie…'));
+  const inShot = new Set((m.cast || []).map(c => c.id));
+  everyone().then(all => {
+    const x = all.find(x => x.project === m.movie.id);
+    who.replaceChildren(x ? pickList(x.cast, c => inShot.has(c.id), x.project) : h('p', { class: 'small-note' }, 'This movie has no characters with a picture yet.'));
+  }).catch(() => who.replaceChildren());
   const name = h('input', { type: 'text', id: 'mname', maxlength: 60, value: m.shot.place || `Shot ${m.shot.number}` });
   const words = h('textarea', { id: 'mwords', maxlength: 1200 }, m.shot.words);
   const go = h('button', { class: 'primary', id: 'mgo', onclick: async () => {
     go.disabled = true;
-    try { fresh(await api('/api/worlds/make', { project: m.movie.id, shot: m.shot.id, horizon: pic.at, name: name.value, words: words.value })); poll(); $('#make').scrollIntoView({ block: 'nearest' }); }
+    try { fresh(await api('/api/worlds/make', { project: m.movie.id, shot: m.shot.id, horizon: pic.at, name: name.value, words: words.value, cast: picked(who) })); poll(); $('#make').scrollIntoView({ block: 'nearest' }); }
     catch (e) { toast(e.message); go.disabled = false; }
   } }, 'Make this world');
   return h('div', { class: 'form' },
     h('div', { class: 'left' }, pic, h('p', { class: 'small-note' }, 'Drag the line to the horizon: where the land or the sea meets the sky, also where something stands in front of it. The line starts on a guess.'),
       h('ul', { class: 'facts' }, h('li', { id: 'mtime' }),
-        h('li', {}, 'It is made from this picture of the shot, not from the second you paused. Anyone in the picture stays in it, as part of the place.'),
+        h('li', {}, 'It is made from this picture of the shot, not from the second you paused. A character standing in the picture is lifted out of it when the world first opens, and can be played in its look from the film.'),
         h('li', {}, 'You walk, and the camera stays where the film’s camera stood. It turns all the way round.'),
         h('li', {}, 'An open place with land and sky works best. A room has not been tried.'))),
     h('div', { class: 'right' },
       h('label', { class: 'lbl', for: 'mname' }, 'Name'), name,
       h('label', { class: 'lbl', for: 'mwords' }, 'What lies round it, in words'), words,
       h('p', { class: 'small-note' }, 'Only the place: the ground, the sky, and what you want to the left, to the right and behind. Leave out whatever and whoever is in the picture already, or it may be painted there a second time.'),
+      h('label', { class: 'lbl' }, 'Who comes into this world'), who,
+      h('p', { class: 'small-note' }, 'The ones in this shot are ticked. Characters from other movies can be added once it is made.'),
       h('div', { class: 'banner todo', id: 'mwhy' }, h('span'), ' ', h('a', { href: '/models' }, 'Open Models')),
       go));
 }
@@ -498,11 +546,22 @@ async function main() {
   poll();
   const data = await api(world.data);
   data.id = world.id;
+  let roster = null;
+  if (world.id.startsWith('set-')) {       // a made world has its own cast list
+    try {
+      const r = await api('/worlds/cast?world=' + encodeURIComponent(world.id));
+      EVERY = r.everyone;
+      if (r.cast) {
+        roster = m && m.made && m.world === world.id ? null : r.cast;     // (from its own shot, the moment brings that list)
+        castPanel(world, r.cast);
+      }
+    } catch (e) { console.warn(e); }
+  }
   if (data.ground && data.ground.kind === 'set') for (const k of ['around', 'nearness']) data.ground[k + '_url'] = world.data.replace(/[^/]*$/, '') + data.ground[k];
   let shown = frozen && await frozen;
   if (shown && shown.videoWidth) m.movie.aspect = shown.videoWidth / shown.videoHeight;
   if (!m && world.picture) shown = await stillFrame(world.picture);       // a world made from a picture opens on that picture
-  game = await start({ canvas: $('#view'), stage: $('#stage'), data, moment: m, onEvent: e => {
+  game = await start({ canvas: $('#view'), stage: $('#stage'), data, moment: m, roster, onEvent: e => {
     if (!game) return;
     if (e.type === 'player' || e.type === 'restart') showWho();
     if (e.type === 'playing') showHint(e.playing);

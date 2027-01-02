@@ -48,7 +48,17 @@ class Tape {
 // Who is in the world, and where. Without a movie: the four you can play and a small herd. From a paused movie:
 // the characters of that shot stand in front of where the film's camera was, and the others wait behind it. In a set
 // everybody comes into the picture when the shot has nobody in it who can be played.
-function gather(data, paint, moment) {
+// How tall a character lifted out of the set's picture is, in metres, from where its feet and head were in it.
+function liftedHeight(at, stand) {
+  const e = v => (0.5 - v) * Math.PI, far = Math.cos(e(at.v_feet)) * stand.eye / at.q;
+  return clamp(far * (Math.tan(e(at.v_top)) - Math.tan(e(at.v_feet))), 0.3, 2.0);   // (a close-up can measure a giant: kept to a person's size)
+}
+function liftedSpot(at, stand) {       // where it stood: [x, z]
+  const b = (at.u - 0.5) * 2 * Math.PI, far = Math.cos((0.5 - at.v_feet) * Math.PI) * stand.eye / at.q;
+  return [Math.sin(b) * far, -Math.cos(b) * far];
+}
+
+function gather(data, paint, moment, stand = null, roster = null) {
   const cast = [], players = [], start = data.start || {}, places = start.places || {};
   const add = (kind, id, name, options, inShot) => {
     const c = makeCharacter(kind, id, name, paint, options);
@@ -58,20 +68,20 @@ function gather(data, paint, moment) {
   };
   const usual = [['wellington', 'wellington', 'A Wellington', {}], ['huddle', 'huddle', 'The huddle', {}],
                  ['randall', 'randall', 'Randall', {}], ['beefcake', 'beefcake', 'A beefcake', { coat: 0 }]];
-  const shot = ((moment && moment.cast) || []).filter(c => c.built), all = !moment || (data.ground.kind === 'set' && !shot.length);
+  const shot = (roster || (moment && moment.cast) || []).filter(c => c.built), all = !(moment || roster) || (data.ground.kind === 'set' && !shot.length);
   let coat = 0;
   for (const c of shot) {
     // a movie's character takes the place of the usual one of its kind (and keeps its own name and size)
     const id = 'movie-' + c.id, options = c.built === 'beefcake' ? { size: c.size || 1, coat: coat++, seed: 3 + coat }
-      : c.built === 'cutout' ? { stand: c.stand, size: c.size || 1.75, seed: 7 + players.length } : {};
-    players.push({ id, name: c.name, kind: c.built, inShot: true, character: add(c.built, id, c.name, options, true) });
+      : c.built === 'cutout' ? { stand: c.stand, size: c.stand && c.stand.at && stand ? liftedHeight(c.stand.at, stand) : c.size || 1.75, seed: 7 + players.length } : {};
+    players.push({ id, name: c.name, kind: c.built, inShot: true, at: c.stand && c.stand.at, character: add(c.built, id, c.name, options, true) });
   }
   for (const [kind, id, name, options] of usual) {
     if (players.some(p => p.kind === kind)) continue;
-    if (shot.some(c => c.built === 'cutout') && moment && moment.shot) continue;   // the movie's own people are here: the usual four stay home
+    if (shot.some(c => c.built === 'cutout') && ((moment && moment.shot) || roster)) continue;   // the movie's own people are here: the usual four stay home
     players.push({ id, name, kind, inShot: all, character: add(kind, id, name, kind === 'beefcake' ? { coat: coat++ } : options, all) });
   }
-  const herd = [], ownPeople = !!(moment && moment.shot && shot.some(c => c.built === 'cutout'));
+  const herd = [], ownPeople = !!(((moment && moment.shot) || roster) && shot.some(c => c.built === 'cutout'));
   (ownPeople ? [] : start.herd || []).forEach((h, i) => {     // (another movie's people came: this world's herd stays home)
     const column = [];
     for (let k = 0; k < (h.tower || 1); k++) {
@@ -83,13 +93,13 @@ function gather(data, paint, moment) {
   return { cast, players, herd, places, shot };
 }
 
-export async function start({ canvas, stage, data, moment = null, onEvent = () => {} }) {
+export async function start({ canvas, stage, data, moment = null, roster = null, onEvent = () => {} }) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.toneMapping = THREE.NoToneMapping;       // the film's colours are neon: keep them as bright as they are
   const world = data.ground.kind === 'set' ? await buildSet(data, renderer) : build(data, renderer);
   const stand = world.stand || null, view = data.camera || {};
   const paint = await loadPaint();
-  const { cast, players, herd, places, shot } = gather(data, paint, moment);
+  const { cast, players, herd, places, shot } = gather(data, paint, moment, stand, roster);
   for (const c of cast) for (const f of c.figures) world.scene.add(f.group);
   const bodies = cast.flatMap(c => c.bodies);
   const tall = moment && moment.movie && moment.movie.shape === 'tall';
@@ -141,8 +151,12 @@ export async function start({ canvas, stage, data, moment = null, onEvent = () =
     // near the camera, about as far from it as a person talks to another, but with their feet in the picture: a film
     // camera that looks up sees no ground nearby
     const wide = Math.min(0.68, 0.23 * inView.length);
-    inView.forEach((p, i) => {
-      const across = inView.length < 2 ? -0.2 : (i / (inView.length - 1) * 2 - 1) * wide, far = stand.eye * (3.4 + (i % 2) * 0.9);
+    for (const p of inView.filter(p => p.at)) {      // lifted out of the picture: back where it stood
+      const [tx, tz] = liftedSpot(p.at, stand);
+      put(p, (x, y, z) => Math.hypot(x - tx, z - tz) * 3);
+    }
+    inView.filter(p => !p.at).forEach((p, i, rest) => {
+      const across = rest.length < 2 ? -0.2 : (i / (rest.length - 1) * 2 - 1) * wide, far = stand.eye * (3.4 + (i % 2) * 0.9);
       put(p, (x, y, z) => {
         const [u, v] = onFilm(x, y, z), out = Math.max(0, Math.abs(u) - 0.85) + Math.max(0, -0.86 - v) + Math.max(0, v - 0.6);
         return (out ? 30 + out * 60 : 0) + Math.abs(u - across) * 7 + Math.abs(Math.hypot(x, z) - far) / stand.eye * 1.2;
