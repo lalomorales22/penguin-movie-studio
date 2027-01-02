@@ -393,7 +393,7 @@ def short_view(p):
             "video": f"/movie/{p['id']}/{p['movie']}" if state == "done" else "",
             "picture": f"/media/{p['id']}/{p['shots'][0]['image']}" if p["shots"] and p["shots"][0].get("image") else "",
             "lines": [s.get("caption") or "" for s in p["shots"]], "made": p.get("created") or 0,
-            "photo": u.get("photo") or "", "shows": [s.get("ugc_show") or "" for s in p["shots"]],
+            "voice": c.get("voice") or "", "photo": u.get("photo") or "", "shows": [s.get("ugc_show") or "" for s in p["shots"]],
             "product_picture": f"/media/{p['id']}/{u['picture']}" if u.get("picture") else ""}
 
 
@@ -475,7 +475,7 @@ def new_short(b):
         who = short_who(c)
         for k, line in enumerate(lines):
             s = A.new_shot(p)
-            s.update(seconds=5, who=[me["name"]], speaker=me["id"], caption=line, lips=True, start_from="picture",
+            s.update(seconds=5, who=[me["name"]], speaker=A.CAST_TAG + me["id"], caption=line, lips=True, start_from="picture",
                      text=(f"A vertical smartphone selfie video filmed on a phone's front camera held at arm's length. "
                            + (f"{who} talks straight to the camera in her workspace, holding up {looks}. {DOES[k % len(DOES)]} "
                               if holds else f"{who} talks straight to the camera in her workspace. {EMPTY[k % len(EMPTY)]} ")
@@ -498,8 +498,18 @@ def short_who(c):
     return c["name"]
 
 
+def her_voice(p):
+    """Every line of a short is said in her own voice ("cast:<id>"). Shorts made before 1 Jan 2027 named her bare id
+    there, which is no voice: the app then read the lines in its fallback narrator (Hugh, a British man)."""
+    ids = {c["id"] for c in p.get("cast") or []}
+    for s in p["shots"]:
+        if s.get("speaker") in ids:
+            s["speaker"] = A.CAST_TAG + s["speaker"]
+
+
 def make_again(pid, b):
-    """Start again what is missing or failed: the first frames, the clips, the short. b["shot"]: film one shot again."""
+    """Start again what is missing or failed: the first frames, the clips, the short. b["shot"]: film one shot again.
+    b["voice"]: give her this voice, and film every clip again to it (her lips follow the new line)."""
     with A.LOCK:
         p = A.P.get(pid)
         if not p or not is_short(p):
@@ -507,12 +517,24 @@ def make_again(pid, b):
         if any(j["project"] == pid and j["status"] in ("waiting", "running") for j in A.S["jobs"]):
             raise ValueError("It is still being made.")
         A.need_models("video")
+        her_voice(p)
         again = b.get("shot")
+        voice = clean(b.get("voice"), 80)
+        if voice:
+            A.check_voice_choice(voice)
+            if not A.voices.is_mine(voice) and voice not in (A.voices.state(block=True).get("voices") or []):
+                raise ValueError("That voice is not on this computer.")
+            c = (p.get("cast") or [None])[0]
+            if not c:
+                raise ValueError("This short has no creator.")
+            c["voice"], c["pitch"] = voice, 1.0
+            again = "all"
+        A.save_project(p)
         if b.get("frames") or not all(s.get("image") for s in p["shots"]):
             A.need_models("picture")
             A.add_job(pid, None, "ugc", step="frames")
         for s in p["shots"]:
-            if s["id"] == again or not s.get("video"):
+            if again in (s["id"], "all") or not s.get("video"):
                 A.add_job(pid, s["id"], "video")
         A.add_job(pid, None, "ugc", step="short")
         A.save_state()
