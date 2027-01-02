@@ -868,6 +868,107 @@ class Beefcake extends Character {
   }
 }
 
+// ---- a paper cutout: any movie's character, made from its own picture (worlds.py stand_for)
+//
+// The figure lifted off its picture with a white paper edge, on a card that always turns to face the camera, as a
+// paper puppet in a toy theatre. A head and shoulders is held up on a wooden stick; a whole body stands on the ground.
+// It hops as it goes, flips to face the way it walks, wobbles, and jumps with Space.
+
+const CUT_KEYS = ['x', 'y', 'z', 'yaw', 'sq', 'roll', 'pitch', 'flip', 'lift'];
+const STICK = new THREE.MeshStandardMaterial({ color: 0x9a6b3f, roughness: 0.8 });
+const cutTextures = new Map();
+
+function cutTexture(url) {
+  if (!cutTextures.has(url)) {
+    const tex = new THREE.TextureLoader().load(url);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    cutTextures.set(url, tex);
+  }
+  return cutTextures.get(url);
+}
+
+class CutoutFigure extends Figure {
+  constructor(id, name, { stand, height }) {
+    super(id, 'cutout', name, CUT_KEYS);
+    this.pose.flip = this.prev.flip = 1;
+    // a head and shoulders is the top part of someone: the card is a little over half their height, on a stick
+    const full = !!stand.full, cardH = full ? height : height * 0.56, cardW = cardH * stand.aspect, post = full ? 0 : height - cardH;
+    this.turn = new THREE.Group();            // turned to the camera just before each picture is drawn
+    this.shape = new THREE.Group();           // the hop, the squash, the wobble, from the foot of the stick up
+    const front = new THREE.MeshStandardMaterial({ map: cutTexture(stand.url), alphaTest: 0.45, roughness: 0.85, side: THREE.FrontSide });
+    // the back of the card is plain paper
+    const back = new THREE.MeshStandardMaterial({ map: front.map, alphaTest: 0.45, color: 0xf3efe6, roughness: 0.95, side: THREE.BackSide });
+    const geo = new THREE.PlaneGeometry(cardW, cardH);
+    geo.translate(0, post + cardH / 2, 0);
+    this.card = new THREE.Group();
+    this.card.add(new THREE.Mesh(geo, front), new THREE.Mesh(geo, back));
+    this.shape.add(this.card);
+    if (!full) {
+      const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, post + cardH * 0.3, 8), STICK);
+      stick.position.set(0, (post + cardH * 0.3) / 2, -0.012);
+      this.shape.add(stick);
+    }
+    this.turn.add(this.shape);
+    this.group.add(this.turn);
+    const self = this;
+    this.card.children[0].onBeforeRender = (r, s, camera) => {
+      const g = self.group.position;
+      self.turn.rotation.y = Math.atan2(camera.position.x - g.x, camera.position.z - g.z);
+    };
+  }
+  apply(p) {
+    this.group.position.set(p.x, p.y + (p.lift || 0), p.z);
+    this.card.scale.x = p.flip < 0 ? -1 : 1;
+    const k = 1 / Math.sqrt(Math.max(0.05, p.sq));
+    this.shape.scale.set(k, p.sq, 1);
+    this.shape.rotation.set(p.pitch, 0, p.roll);
+  }
+}
+
+class Cutout extends Character {
+  constructor(id, name, { stand, size = 1.75, seed = 1 }) {
+    super(id, 'cutout', name);
+    const height = size;
+    this.add(new CutoutFigure(id, name, { stand, height }), new Body({ r: clamp(0.16 + 0.12 * height, 0.22, 0.45), h: height, mass: 1.5 + height }));
+    Object.assign(this, { yaw: 0, phase: 0, roll: 0, pitch: 0, sq: 1, sqV: 0, flip: 1, lift: 0, wob: 0, idleNext: 2, idleRoll: 0,
+      alive: new Alive(seed + 11), eye: 0.85 * height, arm: 2.6 + 1.2 * height, size: height, tall: height });
+  }
+  pose() { Object.assign(this.figures[0].pose, { x: this.main.x, y: this.main.y, z: this.main.z, yaw: this.yaw, sq: 1, flip: this.flip }); }
+  step(dt, inp, env) {
+    const b = this.main, p = this.figures[0].pose, mag = inp ? Math.hypot(inp.mx, inp.mz) : 0, moving = mag > 0.05, run = !!(inp && inp.dash);
+    const top = (run ? 4.2 : 2.1) * Math.sqrt(this.size / 1.4);
+    if (b.grounded) {
+      const k = ease(moving ? 10 : 14, dt);
+      b.vx += ((moving ? inp.mx * top : 0) - b.vx) * k; b.vz += ((moving ? inp.mz * top : 0) - b.vz) * k;
+      if (inp && inp.jumpPressed) { b.vy = 6.2; b.grounded = false; b.support = null; this.sqV += 3; }
+    } else if (moving) { b.vx += (inp.mx * top - b.vx) * ease(3, dt); b.vz += (inp.mz * top - b.vz) * ease(3, dt); }
+    move(b, dt, env);
+    if (b.landed) this.sqV -= b.landed * 0.45;
+    const speed = Math.hypot(b.vx, b.vz);
+    if (speed > 0.25) this.yaw += wrap(Math.atan2(b.vx, b.vz) - this.yaw) * ease(10, dt);
+    else if (!inp) this.yaw += wrap(env.faceOf(b) - this.yaw) * ease(2, dt);
+    // which way it faces on the card: the way it goes, as the camera sees it (flipped only on a clear sideways move)
+    const cam = env.camera;
+    if (cam && speed > 0.5) {
+      const tx = cam.position.z - b.z, tz = -(cam.position.x - b.x), side = (b.vx * tx + b.vz * tz) / (Math.hypot(tx, tz) || 1);
+      if (Math.abs(side) > 0.35 * speed) this.flip = side > 0 ? 1 : -1;
+    }
+    // the hop: little bounces as it goes, a paper puppet walked along
+    if (b.grounded) this.phase += speed * dt * (run ? 4.4 : 5.6);
+    const amt = clamp(speed / 1.2, 0, 1) * (b.grounded ? 1 : 0);
+    this.lift += ((b.grounded ? Math.abs(Math.sin(this.phase)) * 0.09 * amt * Math.sqrt(this.size) : 0) - this.lift) * ease(30, dt);
+    this.idleNext -= dt;
+    if (this.idleNext <= 0) { this.idleRoll = speed > 0.2 ? 0 : (this.alive.r() - 0.5) * 0.12; this.idleNext = 1.5 + this.alive.r() * 3; }
+    if (speed > 0.2) this.idleRoll = 0;
+    const rollT = Math.sin(this.phase) * 0.1 * amt + this.idleRoll, pitchT = (run ? 0.1 * amt : 0) + (b.grounded ? 0 : clamp(-b.vy * 0.015, -0.12, 0.12));
+    this.roll += (rollT - this.roll) * ease(14, dt); this.pitch += (pitchT - this.pitch) * ease(9, dt);
+    this.sqV += (260 * (1 - this.sq) - 13 * this.sqV) * dt;
+    this.sq = clamp(this.sq + this.sqV * dt, 0.82, 1.15);
+    Object.assign(p, { x: b.x, y: b.y, z: b.z, yaw: this.yaw, sq: this.sq, roll: this.roll, pitch: this.pitch, flip: this.flip, lift: this.lift });
+  }
+}
+
 // ---------------------------------------------------------------- making them
 
 
@@ -875,6 +976,7 @@ export function makeCharacter(kind, id, name, paint, options = {}) {
   if (kind === 'wellington') return new Wellington(id, name, { paint, ...options });
   if (kind === 'huddle') return new Huddle(id, name, { paint, ...options });
   if (kind === 'randall') return new Randall(id, name, { paint, ...options });
+  if (kind === 'cutout') return new Cutout(id, name, { ...options });
   if (kind === 'beefcake') {
     const [crop, colors] = COATS[(options.coat || 0) % COATS.length];
     return new Beefcake(id, name, { paint, crop, colors, ...options });

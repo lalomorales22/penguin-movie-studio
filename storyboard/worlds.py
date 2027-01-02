@@ -15,11 +15,13 @@ movie's pictures but a small 3D copy of them, built in code:
     takes minutes, and world_maker.py does the rest in under two.
   - The characters are built in code too (worlds/cast.js): the Wellingtons, Randall and a beefcake, from balls and
     eggs, with paint cut from the owner's own paintings (worlds/paint/). A movie's character is matched to one of
-    them by its name, else by the words of its look (built_for).
+    them by its name, else by the words of its look (built_for). Every other character with a picture in Characters
+    comes in as a paper cutout of that picture (stand_for): lifted off its background, on a card that faces the
+    camera, held up on a stick when the picture is a head and shoulders.
   - "Play it live" on a finished movie opens the page for the second the movie was paused at. moment() works out
     which shot that is and who is in it: from the clips when the app joined the movie (play.timeline), else, for a
     film put together outside the app (a film kit, whose shots list no clips), by cutting the movie evenly when
-    all its shots last the same.
+    all its shots last the same, else by matching the movie's frames to the shots' pictures in order (found_shots).
   - The page keeps the last minute of play as numbers, 60 steps a second: where the camera was and how everyone
     stood. "Save this play" stores that in data/worlds/plays/ as one file. Filming from it is a later stage.
 
@@ -675,14 +677,194 @@ def built_for(name, look):
 
 
 def cast_view(p, cast):
+    """Who comes into the world. A character none of the built ones is like becomes a paper cutout of its own
+    picture (stand_for), so every movie's characters can be played."""
     mdir = A.media_dir(p["id"])
     out = []
     for c in cast:
         kind, size = built_for(c.get("name"), c.get("look"))
         ref = c.get("ref")
+        picture = f"/media/{p['id']}/{ref}" if ref and (mdir / ref).is_file() else None
+        stand = None
+        if not kind and picture:
+            stand = stand_for(p, c)
+            if stand:
+                kind, size = "cutout", stand["height"]
         out.append({"id": c["id"], "name": (c.get("name") or "").strip(), "built": kind, "size": size,
-                    "picture": f"/media/{p['id']}/{ref}" if ref and (mdir / ref).is_file() else None})
+                    "picture": picture, "stand": stand})
     return out
+
+
+# ---------------------------------------------------------------- paper cutouts of a movie's own characters
+
+STAND_HIGH = 640             # pixels: the height of a cutout's picture (the texture on the card)
+HEIGHTS = (                  # metres, by the words that open a character's look; a beefcake is one metre tall
+    (r"\b(baby|toddler|tiny|little (?:creature|animal|bird|dog|cat))\b", 0.8),
+    (r"\b(child|kid|boy|girl|(?:[2-9]|1[0-3]|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen)[- ]year[- ]old)\b", 1.35),
+    (r"\b(teen|teenager|(?:1[4-7]|fourteen|fifteen|sixteen|seventeen)[- ]year[- ]old)\b", 1.6),
+    (r"\b(towering|giant|huge|enormous|monster|creature)\b", 2.1),
+)
+
+
+def stand_height(look):
+    head = (look or "").lower()[:120]
+    return next((h for pat, h in HEIGHTS if re.search(pat, head)), 1.75)
+
+
+def stand_for(p, c):
+    """A character's picture made into a paper cutout for Worlds: the figure lifted off its background (on a Mac, with
+    the same Apple Vision tool that takes the background off a product photo) with a white paper edge, or where that
+    cannot be done the whole picture as a card with a white border. Made once and kept beside the picture.
+    -> {"url", "aspect" (width / height), "full" (a whole body: it stands on the ground; else a head and shoulders,
+    held up on a stick), "cut", "height" (metres, the top of the head)}, or None."""
+    mdir = A.media_dir(p["id"])
+    ref = c.get("ref")
+    if not ref or not (mdir / ref).is_file():
+        return None
+    out = mdir / f"{c['id']}_stand_{Path(ref).stem}.png"
+    try:
+        if not out.is_file() or out.stat().st_mtime < (mdir / ref).stat().st_mtime:
+            make_stand(mdir / ref, out)
+        from PIL import Image
+        with Image.open(out) as im:
+            w, h = im.size
+            cut = im.info.get("cut") == "1"
+    except Exception as e:  # noqa: BLE001 (a picture that cannot be read: no cutout, the character stays out)
+        A.log("worlds: no cutout for", c.get("name"), repr(e))
+        return None
+    return {"url": f"/media/{p['id']}/{out.name}?v={int(out.stat().st_mtime)}", "aspect": round(w / h, 4),
+            "full": cut and h / w > 1.75, "cut": cut, "height": stand_height(c.get("look"))}
+
+
+def make_stand(src, out):
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter
+    from PIL.PngImagePlugin import PngInfo
+    import ugc
+    tmp = out.with_name(out.stem + "_lifted.png")
+    cut = False
+    try:
+        cut = ugc.cut_out(src, tmp)
+        with Image.open(tmp if cut else src) as im:
+            im = im.convert("RGBA")
+    finally:
+        tmp.unlink(missing_ok=True)
+    k = STAND_HIGH / im.height
+    im = im.resize((max(8, round(im.width * k)), STAND_HIGH), Image.LANCZOS)
+    edge = max(4, STAND_HIGH // 70)
+    if cut:   # a white paper edge round the figure: its outline grown, under it
+        alpha = im.getchannel("A").point(lambda v: 255 if v > 90 else 0)
+        canvas = Image.new("RGBA", (im.width + 2 * edge, im.height + 2 * edge), (0, 0, 0, 0))
+        grown = Image.new("L", canvas.size, 0)
+        grown.paste(alpha, (edge, edge))
+        grown = grown.filter(ImageFilter.MaxFilter(2 * edge + 1)).filter(ImageFilter.GaussianBlur(1))
+        canvas.paste(Image.new("RGBA", canvas.size, (250, 248, 242, 255)), (0, 0), grown)
+        canvas.alpha_composite(im, (edge, edge))
+    else:     # the whole picture as a card: a white border with round corners
+        canvas = Image.new("RGBA", (im.width + 4 * edge, im.height + 4 * edge), (0, 0, 0, 0))
+        mask = Image.new("L", canvas.size, 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, canvas.width - 1, canvas.height - 1), radius=3 * edge, fill=255)
+        canvas.paste(Image.new("RGBA", canvas.size, (250, 248, 242, 255)), (0, 0), mask)
+        canvas.alpha_composite(im, (2 * edge, 2 * edge))
+    info = PngInfo()
+    info.add_text("cut", "1" if cut else "0")
+    part = out.with_name(out.stem + "_new.png")
+    canvas.save(part, pnginfo=info)
+    os.replace(part, out)
+
+
+# ---------------------------------------------------------------- finding the shots in a film put together elsewhere
+
+FIND_W, FIND_H, FIND_FPS = 24, 14, 2   # how small the movie's frames and the shots' pictures are compared, and how often
+FIND_JUMP = 0.15                       # what going on to a later shot costs: fewer, longer stretches win
+FIND_GOOD = 0.45                       # the mean unlikeness over the movie above which the found shots are not trusted
+
+
+def shape_of(a):
+    """A picture as numbers to compare: its brightness pattern, with the overall light and contrast taken out (the
+    film's look, a grade or a faded colour, changes those but not where the light and dark parts are)."""
+    import numpy as np
+    g = a.astype(np.float32).mean(2)
+    g = (g - g.mean()) / (g.std() + 8)
+    v = g.ravel()
+    return v / (np.linalg.norm(v) + 1e-6)
+
+
+def found_shots(p, movie):
+    """[(shot, None, start, seconds)] for a finished movie whose clips the app did not join (a film kit's film): every
+    frame, two a second, is matched to the shot pictures in their order, each stretch to one shot, shots that are
+    not in the film skipped. About ten seconds for a five-minute film, then kept in data/worlds/found/. None when
+    the shots have no pictures or the film does not look like them."""
+    try:
+        import numpy as np
+        from PIL import Image
+    except ImportError:
+        return None
+    mdir = A.media_dir(p["id"])
+    shots = [s for s in p.get("shots") or [] if s.get("image") and (mdir / s["image"]).is_file()]
+    if len(shots) < 2:
+        return None
+    st = movie.stat()
+    key = f"{movie.name}|{st.st_size}|{int(st.st_mtime)}|" + ",".join(f"{s['id']}:{s['image']}" for s in shots)
+    keep = A.DATA / "worlds" / "found" / f"{p['id']}.json"
+    by_id = {s["id"]: s for s in shots}
+    try:
+        old = json.loads(keep.read_text())
+        if old.get("key") == key:
+            return [(by_id[i], None, a, d) for i, a, d in old["stretches"]] if old.get("trusted") else None
+    except (OSError, ValueError, KeyError):
+        pass
+    r = subprocess.run([A.FFMPEG, "-v", "error", "-i", str(movie), "-vf",
+                        f"fps={FIND_FPS},scale={FIND_W}:{FIND_H}:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                       capture_output=True, timeout=600)
+    frames = np.frombuffer(r.stdout, np.uint8)
+    n = len(frames) // (FIND_W * FIND_H * 3)
+    if n < 2:
+        return None
+    frames = frames[:n * FIND_W * FIND_H * 3].reshape(n, FIND_H, FIND_W, 3)
+    M = np.stack([shape_of(f) for f in frames])
+    S = np.stack([shape_of(np.asarray(Image.open(mdir / s["image"]).convert("RGB").resize((FIND_W, FIND_H), Image.BOX)))
+                  for s in shots])
+    cost = 1 - M @ S.T                  # frames x shots
+    k = len(shots)
+    total = cost[0] + 0.02 * np.arange(k)
+    back = np.zeros((n, k), dtype=np.int32)
+    idx = np.arange(k)
+    for i in range(1, n):
+        # the best earlier shot to come from, for each shot: a running minimum over the ones before it
+        prev = total
+        best_at = np.zeros(k, dtype=np.int32)
+        run = 0
+        for j in range(1, k):
+            if prev[j - 1] <= prev[run]:
+                run = j - 1
+            best_at[j] = run
+        moved = np.concatenate([[np.inf], prev[best_at[1:]]]) + FIND_JUMP
+        stay = prev <= moved
+        total = cost[i] + np.where(stay, prev, moved)
+        back[i] = np.where(stay, idx, best_at)
+    j = int(np.argmin(total))
+    path = [j]
+    for i in range(n - 1, 0, -1):
+        j = int(back[i][j])
+        path.append(j)
+    path.reverse()
+    mean = float(np.mean([cost[i][j] for i, j in enumerate(path)]))
+    length = n / FIND_FPS
+    seconds = play.seconds_of(movie) or length
+    scale = seconds / length
+    stretches, start = [], 0
+    for i in range(1, n + 1):
+        if i == n or path[i] != path[start]:
+            stretches.append([shots[path[start]]["id"], round(start / FIND_FPS * scale, 3), round((i - start) / FIND_FPS * scale, 3)])
+            start = i
+    trusted = mean <= FIND_GOOD
+    try:
+        keep.parent.mkdir(parents=True, exist_ok=True)
+        keep.write_text(json.dumps({"key": key, "trusted": trusted, "unlike": round(mean, 4), "stretches": stretches}))
+    except OSError:
+        pass
+    A.log(f"worlds: found {len(stretches)} shots in {p.get('name')!r} (unlike {mean:.3f}, {'trusted' if trusted else 'not trusted'})")
+    return [(by_id[i], None, a, d) for i, a, d in stretches] if trusted else None
 
 
 # ---------------------------------------------------------------- the moment a movie was paused at
@@ -727,6 +909,11 @@ def moment(pid, at):
         if per:
             i = min(len(shots) - 1, int(at / per + 1e-6))
             shot, found, start, length = shots[i], "even", i * per, per
+        else:  # a film kit's film with shots of many lengths: find them by their pictures
+            tl = found_shots(p, movie)
+            if tl:
+                shot, _, start, length = next((x for x in tl if at < x[2] + x[3] - 0.001), tl[-1])
+                found = "pictures"
     if shot:
         words = " ".join(f"{shot.get('motion') or ''} {shot.get('text') or ''}".split())
         cast = A.shot_cast(p, {"who": shot.get("who"), "text": words})

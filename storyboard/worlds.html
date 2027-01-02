@@ -443,8 +443,10 @@ function fromMovie(m) {
   banner('from', 'From ', h('b', {}, m.movie.name), ', ', where, '.', m.shot && m.shot.caption ? [' ', h('q', {}, m.shot.caption)] : null,
     here.length ? ` In this shot: ${list(here)}.` : ' Nobody you can play is in this shot, so the usual four are here.');
   if (!m.shot) banner('todo', 'The time in this movie could not be matched to its shots, so everyone in the movie was brought in.');
+  const paper = m.cast.filter(c => c.built === 'cutout').map(c => c.name);
+  if (paper.length) banner('from', `${list(paper)} ${paper.length > 1 ? 'are paper cutouts' : 'is a paper cutout'} made from ${paper.length > 1 ? 'their pictures' : 'the picture'} in Characters. Steer with the keyboard; Space jumps.`);
   else if (!m.fits) banner('todo', 'This shot is set in another place, so its characters are on the plain for now. ', m.shot.picture ? [h('a', { href: '#make' }, 'Make its own place into a world'), ', further down.'] : null);
-  if (missing.length) banner('todo', `${list(missing)} ${missing.length > 1 ? 'are' : 'is'} not built for Worlds yet. Only the Wellingtons, Randall and the beefcakes are.`);
+  if (missing.length) banner('todo', `${list(missing)} ${missing.length > 1 ? 'have' : 'has'} no picture in Characters yet, so ${missing.length > 1 ? 'they stay' : 'it stays'} out. Draw ${missing.length > 1 ? 'their pictures' : 'its picture'} there and come back.`);
 }
 
 // The movie's own picture at the second it was paused, laid over the stage until the world behind it is ready.

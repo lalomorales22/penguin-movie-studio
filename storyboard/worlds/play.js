@@ -62,15 +62,17 @@ function gather(data, paint, moment) {
   let coat = 0;
   for (const c of shot) {
     // a movie's character takes the place of the usual one of its kind (and keeps its own name and size)
-    const id = 'movie-' + c.id, options = c.built === 'beefcake' ? { size: c.size || 1, coat: coat++, seed: 3 + coat } : {};
+    const id = 'movie-' + c.id, options = c.built === 'beefcake' ? { size: c.size || 1, coat: coat++, seed: 3 + coat }
+      : c.built === 'cutout' ? { stand: c.stand, size: c.size || 1.75, seed: 7 + players.length } : {};
     players.push({ id, name: c.name, kind: c.built, inShot: true, character: add(c.built, id, c.name, options, true) });
   }
   for (const [kind, id, name, options] of usual) {
     if (players.some(p => p.kind === kind)) continue;
+    if (shot.some(c => c.built === 'cutout') && moment && moment.shot) continue;   // the movie's own people are here: the usual four stay home
     players.push({ id, name, kind, inShot: all, character: add(kind, id, name, kind === 'beefcake' ? { coat: coat++ } : options, all) });
   }
-  const herd = [];
-  (start.herd || []).forEach((h, i) => {
+  const herd = [], ownPeople = !!(moment && moment.shot && shot.some(c => c.built === 'cutout'));
+  (ownPeople ? [] : start.herd || []).forEach((h, i) => {     // (another movie's people came: this world's herd stays home)
     const column = [];
     for (let k = 0; k < (h.tower || 1); k++) {
       const size = k ? 1 - 0.13 * k : 1;     // smaller ones higher up, as in the film's towers
@@ -95,7 +97,7 @@ export async function start({ canvas, stage, data, moment = null, onEvent = () =
   const tape = new Tape(MINUTE);
 
   let active = null, time = 0, steps = 0, playing = false, moved = false, events = [];
-  const env = { height: world.height, limit: world.limit, time: 0, played: null,
+  const env = { height: world.height, limit: world.limit, time: 0, played: null, camera,
     // which way someone who is not being played turns: toward whoever is, when that one is near (in a set they look at
     // the camera until somebody is steered, as they would in the film)
     faceOf(b) {

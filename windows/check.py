@@ -16,7 +16,8 @@ over (the play page, a move made from a paused frame by the stand-in, its path s
 page, its files and its link in every top bar, which shot a paused second of a movie is and who is in it, also
 for a film put together outside the app, and a play kept, read back and removed; a shot's place made into a world by
 the stand-in through the app's queue, opened from the movie, renamed and removed; and the maker's search for the shot's
-picture in a painted one, with the engine's numpy and scipy); a
+picture in a painted one, with the engine's numpy and scipy; a film of shots of many lengths found by its pictures,
+and a character like none of the built ones brought in as a paper cutout of its picture); a
 picture of your own becomes a character picture; a line of your own (a sound file) is heard in the movie; a voice
 is made from a recording, and not without a yes; without the voice maker the page says so plainly; the MCP server
 for AI apps passes its self-test and answers its read-only tools about the test movie; the Models page reads this
@@ -205,6 +206,38 @@ def prepare_film(data):
     return pid
 
 
+def prepare_long_film(data):
+    """A film kit's film whose shots last different lengths (1, 2 and 1 seconds), so it cannot be cut evenly: Worlds
+    finds its shots by matching the movie's frames to the shots' pictures. One of its characters is like none of the
+    built ones and has a picture: it comes in as a paper cutout of that picture."""
+    pid, home = "pc0ffee03", data / "projects" / "pc0ffee03"
+    media = home / "media"
+    media.mkdir(parents=True)
+    (home / "exports").mkdir()
+    looks = ("testsrc=size=832x480", "smptebars=size=832x480", "mandelbrot=size=832x480")
+    for n, src in enumerate(looks, 1):
+        ffmpeg("-f", "lavfi", "-i", src, "-frames:v", "1", str(media / f"sc0ffee3{n}_image_1.png"))
+    parts = []
+    for n, secs in enumerate((1, 2, 1), 1):
+        part = home / f"part{n}.mp4"
+        ffmpeg("-loop", "1", "-i", str(media / f"sc0ffee3{n}_image_1.png"), "-t", str(secs), "-r", "24", "-pix_fmt", "yuv420p",
+               "-c:v", "libx264", "-vf", "eq=brightness=0.06:saturation=0.7", str(part))   # a film's own look over the shots
+        parts.append(part)
+    (home / "parts.txt").write_text("".join(f"file '{p.name}'\n" for p in parts), encoding="utf-8")
+    ffmpeg("-f", "concat", "-safe", "0", "-i", str(home / "parts.txt"), "-c", "copy", str(home / "exports" / "film.mp4"))
+    ffmpeg("-f", "lavfi", "-i", "color=c=0x3060c0:size=512x512", "-vf", "drawbox=x=176:y=96:w=160:h=320:color=0xf0d0a0:t=fill",
+           "-frames:v", "1", str(media / "cc0ffee31_ref_1.png"))
+    cast = [{"id": "cc0ffee31", "name": "Marla", "look": "a ten-year-old girl in a yellow raincoat", "ref": "cc0ffee31_ref_1.png"}]
+    shots = [{"id": f"sc0ffee3{n}", "text": text, "motion": "", "caption": "", "who": who, "seconds": secs,
+              "start_from": "picture", "image": f"sc0ffee3{n}_image_1.png", "images": [], "video": None, "videos": []}
+             for n, (text, who, secs) in enumerate((("A street.", [], 1), ("Marla waves.", ["marla"], 2), ("The sea.", [], 1)), 1)]
+    project = {"id": pid, "name": "Check: a film of many lengths", "kind": "movie", "shape": "wide", "style": "", "idea": "",
+               "cast": cast, "refs": True, "seed": 1, "created": time.time(), "shots": shots, "make_videos": False,
+               "music": {"on": False, "style": "film", "note": ""}, "movie": "film.mp4"}
+    (home / "project.json").write_text(json.dumps(project, indent=1, ensure_ascii=False), encoding="utf-8")
+    return pid
+
+
 def mcp_tools(env, web, pid):
     """The MCP server (storyboard/mcp_server.py): its own self-test, then its read-only tools on the finished test movie,
     asked over standard input and output as an AI app asks them. Nothing here makes anything."""
@@ -269,6 +302,7 @@ def main():
     try:
         pid = prepare(data)
         film = prepare_film(data)
+        long_film = prepare_long_film(data)
         out = open(data / "check-app-output.txt", "wb")
         app = subprocess.Popen([sys.executable, str(APP / "app.py")], cwd=str(ROOT), env=env, stdout=out, stderr=subprocess.STDOUT)
 
@@ -537,6 +571,15 @@ def main():
             assert m["shot"]["number"] == 3 and m["fits"] is False, "the shot in the shop was taken for the plain"
             assert who == [("Bramble", "beefcake", 1.3)], f"shot 3 has {who}"
             assert paused(film, 99)["shot"]["number"] == 3, "a time past the end is not the last shot"
+            m = paused(long_film, 2.0)   # shots of 1, 2 and 1 seconds: found by their pictures, under the film's own look
+            assert m["found"] == "pictures" and m["shot"]["number"] == 2, str(m)[:300]
+            assert [paused(long_film, t)["shot"]["number"] for t in (0.4, 3.6)] == [1, 3], "the first or last shot not found"
+            who = [(c["name"], c["built"], bool(c["stand"])) for c in m["cast"]]
+            assert who == [("Marla", "cutout", True)], f"shot 2 has {who}"
+            stand = m["cast"][0]["stand"]
+            assert stand["height"] == 1.35 and 0.3 < stand["aspect"] < 3, str(stand)
+            body, kind = web.get(stand["url"].split("?")[0], raw=True)
+            assert body[:8] == b"\x89PNG\r\n\x1a\n", "the cutout is not a picture"
             joined = paused(pid, 0.5)   # the movie the app joined from the shots' clips
             assert joined["movie"]["url"].startswith(f"/movie/{pid}/") and joined["movie"]["seconds"] > 1, str(joined)[:300]
             assert web.get("/worlds/state?movie=pnothere00&at=1")["moment_error"], "a movie that is not there gave no error"
@@ -571,7 +614,8 @@ def main():
             assert json.loads((f.parent / "index.json").read_text(encoding="utf-8")) == {}, "the removed play is still in the list file"
             return (f"the page, {len(paint)} paint files and the link on 7 pages; the kit film's second 1.5 is shot 2 with "
                     f"{' and '.join(c['name'] for c in paused(film, 1.5)['cast'])}; the joined movie's shot was found by "
-                    f"{joined['found'] or 'nothing (everyone is brought in)'}; a play kept as {kept['name']} and removed")
+                    f"{joined['found'] or 'nothing (everyone is brought in)'}; a film of many lengths found by its pictures, "
+                    f"with Marla as a paper cutout; a play kept as {kept['name']} and removed")
 
         @check("Worlds: a shot's place is made into a world by the stand-in, opened from the movie, changed and removed")
         def _():

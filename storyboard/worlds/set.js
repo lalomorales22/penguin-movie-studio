@@ -403,7 +403,9 @@ export async function buildSet(data, renderer) {
         cost += hidden(x, h, z, tall) * 40;
         if (!best || cost < best[2]) best = [x, z, cost];
       }
-      return best ? [best[0], best[1]] : [0, -nearest * 1.6];
+      // no known ground that suits: side by side in front of the camera's spot, not all on one place
+      const k = taken.length, side = k % 2 ? 1 : -1;
+      return best ? [best[0], best[1]] : [side * Math.ceil(k / 2) * Math.max(0.6, room) * 2, -nearest * 1.6];
     },
     setBodies(list) {
       const n = Math.min(list.length, BODIES);
