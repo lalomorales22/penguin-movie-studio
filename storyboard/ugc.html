@@ -167,10 +167,15 @@ function listen(voice, pitch) {
   if (!voice) return toast('Choose a voice first.');
   const a = $('#player'); a.src = '/api/voice/sample?voice=' + encodeURIComponent(voice) + '&pitch=' + (pitch || 1); a.play().catch(() => {});
 }
-function voiceOptions(sel, current) {
+// Phonon's voices measured 12 Dec 2026: these are women who sound American (the rest are men, British, or characters).
+const US_WOMEN = ['Everly', 'Harper', 'Zoey', 'Hadley', 'Delia', 'Juniper', 'Bryony', 'Pippa'];
+function voiceOptionsHTML(current) {
   const vs = (ST.voices || []).map(v => typeof v === 'string' ? v : (v.id || v.name));
-  sel.innerHTML = '<option value="">(choose)</option>' + vs.map(v => `<option${v === current ? ' selected' : ''}>${esc(v)}</option>`).join('');
+  const o = v => `<option value="${esc(v)}"${v === current ? ' selected' : ''}>${esc(v)}</option>`;
+  const us = US_WOMEN.filter(v => vs.includes(v)), rest = vs.filter(v => !us.includes(v));
+  return '<option value="">(choose)</option>' + (us.length ? `<optgroup label="American women">${us.map(o).join('')}</optgroup><optgroup label="Other voices">${rest.map(o).join('')}</optgroup>` : rest.map(o).join(''));
 }
+function voiceOptions(sel, current) { sel.innerHTML = voiceOptionsHTML(current); }
 
 function shortCard(s) {
   const d = document.createElement('div'); d.className = 'card';
@@ -189,7 +194,10 @@ function shortCard(s) {
     re = `<details class="reshow"><summary>Product photo…</summary><select data-rp="${s.id}" style="width:100%">${opts}</select>
       ${s.lines.map((l, i) => `<div title="${esc(l)}">${showSelect(s.shows[i] || '', `data-rs="${s.id}" style="width:100%"`)}</div>`).join('')}
       <div class="row" style="margin-top:6px"><button data-reshow="${s.id}">Cut it again</button></div>
-      <p class="small dim">Nothing is filmed again: about a minute.</p></details>`;
+      <p class="small dim">Nothing is filmed again: about a minute.</p></details>
+      <details class="reshow"><summary>Her voice…</summary><div class="row"><select data-rv="${s.id}" style="flex:1;min-width:0">${voiceOptionsHTML(s.voice)}</select><button data-rlisten="${s.id}">▶</button></div>
+      <div class="row" style="margin-top:6px"><button data-revoice="${s.id}">Film it again in this voice</button></div>
+      <p class="small dim">Her lips follow the new voice, so all four clips are filmed again: about an hour and a half.</p></details>`;
   }
   d.innerHTML = `${top}<div class="body"><h4>${esc(s.name)}</h4>${mid}${links}${re}</div>`;
   return d;
@@ -295,6 +303,14 @@ document.addEventListener('click', async e => {
       const p = ST.products.find(x => x.id === t.dataset.premove);
       if (p && confirm(`Remove the photo of ${p.name}? Shorts already made with it keep it.`)) { await post(`/api/ugc/product/${p.id}/remove`); sig = ''; load(); }
     }
+    if (t.dataset.rlisten) listen(document.querySelector(`[data-rv="${t.dataset.rlisten}"]`).value, 1);
+    if (t.dataset.revoice) {
+      const id = t.dataset.revoice, v = document.querySelector(`[data-rv="${id}"]`).value;
+      if (!v) return toast('Choose a voice first.');
+      t.closest('details').open = false;
+      await post(`/api/ugc/short/${id}/again`, { voice: v });
+      toast('It will be filmed again in that voice. About an hour and a half.'); sig = ''; load();
+    }
     if (t.dataset.reshow) {
       const id = t.dataset.reshow;
       t.closest('details').open = false;
@@ -305,7 +321,7 @@ document.addEventListener('click', async e => {
   } catch (err) { toast(err.message); }
 });
 document.addEventListener('change', async e => {
-  if (e.target.dataset.rp || e.target.dataset.rs) return;
+  if (e.target.dataset.rp || e.target.dataset.rs || e.target.dataset.rv) return;
   const v = e.target.dataset.voice;
   if (!v) return;
   try { await post(`/api/ugc/creator/${v}`, { voice: e.target.value, pitch: 1 }); sig = ''; load(); toast('Voice changed.'); }
